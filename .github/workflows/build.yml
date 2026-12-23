@@ -119,6 +119,7 @@ jobs:
       - uses: actions/download-artifact@v8
         with:
           path: files
+          pattern: "{windows,mac}"
           merge-multiple: true
       - env:
           GH_TOKEN: ${{ github.token }}
