@@ -1,7 +1,7 @@
 /* Indicator ที่คำนวณตามสูตรที่ใช้ทั่วไป (RSI/ATR แบบ Wilder, MACD ไม่คูณ 2) */
 // ต้องอยู่ก่อนไฟล์ใน custom/indicators จึงจับข้อผิดพลาดตอนโหลดได้ด้วย
 const customErrors = [];
-addEventListener('error', e => { if (!/\/custom\/indicators\//.test(e.filename ?? '')) return; customErrors.push(`${decodeURIComponent(e.filename.split('/').pop().split('?')[0])} บรรทัด ${e.lineno}: ${e.message}`); if (typeof SETUP !== 'undefined') SETUP.report(); });
+addEventListener('error', e => { if (!/\/custom\/(indicators|plugins)\//.test(e.filename ?? '')) return; customErrors.push(`${decodeURIComponent(e.filename.split('/').pop().split('?')[0])} บรรทัด ${e.lineno}: ${e.message}`); if (typeof SETUP !== 'undefined') SETUP.report(); });
 (() => {
   const C = { blue: '#2962ff', orange: '#ff6d00', green: '#26a69a', red: '#ef5350', purple: '#7e57c2', grey: '#787b86' };
   const PALETTE = [C.blue, C.orange, '#e91e63', '#4caf50', '#ffb300', '#00bcd4', C.purple, '#8d6e63'];
@@ -266,7 +266,8 @@ addEventListener('error', e => { if (!/\/custom\/indicators\//.test(e.filename ?
     const f = d.figures.find(x => x.key === key); if (f) return f.type === 'line' && f.title ? f.styles(null, null).color : null;
     return /^v\d+$/.test(key) ? PALETTE[key.slice(1) % PALETTE.length] : null;
   };
-  window.fillColors = name => Object.entries(DEFS.find(x => x.name === name)?.fills ?? {}).map(([key, f]) => ({ key, ...f }));
+  const FILLS = {}; window.addFills = (name, fills) => { FILLS[name] = fills; };
+  window.fillColors = name => Object.entries(FILLS[name] ?? DEFS.find(x => x.name === name)?.fills ?? {}).map(([key, f]) => ({ key, ...f }));
   /* ---------- indicator ที่ผู้ใช้เขียนเอง (custom/indicators/*.js) วิธีใช้อยู่ใน custom/README.md ---------- */
   window.addIndicator = ({ name, label, desc = '', main = false, params = [], lines, calc, levels = [], min, max, digits, height }) => {
     if (!/^[A-Za-z][A-Za-z0-9_]{0,30}$/.test(name ?? '')) throw new Error('name ต้องเป็นภาษาอังกฤษ ไม่มีเว้นวรรค');
@@ -355,7 +356,7 @@ addEventListener('error', e => { if (!/\/custom\/indicators\//.test(e.filename ?
     return out.sort((p, q) => q.hi - p.hi);
   };
   window.FIB.clusters = fibClusters;
-  // แถบทองตรงที่ทับกัน + ป้าย "★ จำนวนชุด" ตามด้วยระดับในสีของแต่ละชุด; คนละทิศ = เทาเส้นประ (พี่แมน: cluster ไม่ปนทิศ)
+  // แถบทองตรงที่ทับกัน + ป้าย "★ จำนวนชุด" ตามด้วยระดับในสีของแต่ละชุด; คนละทิศ = เทาเส้นประ (cluster ไม่ปนทิศ)
   klinecharts.registerOverlay({ name: 'fibCluster', totalStep: 2,
     createPointFigures: ({ bounding, precision, xAxis, yAxis }) => {
       const figs = []; let lastY = -Infinity;

@@ -84,10 +84,11 @@ function initChart() {
   });
   chart.subscribeAction('onTooltipIconClick', ({ paneId, indicatorName, iconId }) => {
     const ind = state.inds.find(i => i.pane === paneId && i.name === indicatorName);
-    if (ind) setTimeout(() => iconId === 'edit' ? editInd(ind) : removeInd(ind));
+    if (ind) setTimeout(() => iconId === 'edit' ? editInd(ind) : iconId === 'remove' ? removeInd(ind) : def(ind.name).onIcon?.(iconId, ind));
   });
   const live = () => { const r = chart.getVisibleRange(); $('liveBtn').style.display = r.realTo < chart.getDataList().length ? 'block' : 'none'; };
   chart.subscribeAction('onVisibleRangeChange', live);
+  let T = 0, hid = hideDraw; setInterval(() => { if (REPLAY.on && T !== REPLAY.T) { T = REPLAY.T; ANY.emit('time'); } if (hid !== hideDraw) ANY.emit('hide', hid = hideDraw); ANY.emit('tick'); }, 250);
   setInterval(tickClock, 250); setInterval(liveVp, 5000);
   new ResizeObserver(() => { chart.resize(); roomTop(); if (provider) TRADE.fit(); if (maxed) layoutMax(); if (maxed || finger) placeMax(); }).observe($('stage'));
 }
@@ -115,8 +116,9 @@ function tickClock() {
 }
 
 const fetchBars = (before) => api('bars', { symbol: state.symbol, tf: state.tf, count: 1500, ...(before ? { before } : {}) });
+let timeSeen = 0;
 async function load() {
-  const id = ++loadId; ready = false;
+  const id = ++loadId; ready = false; ANY.emit('leave', { time: timeSeen !== REPLAY.epoch }); timeSeen = REPLAY.epoch;
   $('symbolBtn').textContent = state.symbol; document.title = state.symbol;
   document.querySelectorAll('#tfs button').forEach(b => b.classList.toggle('on', b.dataset.tf === state.tf));
   $('moreTf').value = MORE_TF.includes(state.tf) ? state.tf : ''; $('moreTf').classList.toggle('on', MORE_TF.includes(state.tf));
@@ -134,7 +136,7 @@ async function load() {
     }
     if (id !== loadId) return;
     chart.setPriceVolumePrecision(digits(state.symbol), 0);
-    chart.applyNewData(bars, more, () => { if (id === loadId) { ready = true; syncDrawings(); REPLAY.show(); MARK.show(); } });
+    chart.applyNewData(bars, more, () => { if (id === loadId) { ready = true; syncDrawings(); REPLAY.show(); MARK.show(); ANY.emit('bars'); } });
     showError(bars.length ? '' : `ไม่มีข้อมูล ${state.symbol} ${state.tf} `);
     subscribe();
   } catch (e) {
@@ -163,7 +165,7 @@ function connect() {
     if (REPLAY.on || !ready || m.symbol !== state.symbol || m.tf !== state.tf || !m.bars.length) return;
     const list = chart.getDataList(), last = list[list.length - 1];
     if (!last || m.bars[0].timestamp > last.timestamp) return load(); // ขาดช่วง เช่น เครื่องเพิ่งตื่นจาก sleep
-    m.bars.filter(b => b.timestamp >= last.timestamp).forEach(b => chart.updateData(b));
+    m.bars.filter(b => b.timestamp >= last.timestamp).forEach(b => chart.updateData(b)); ANY.emit('price');
   };
 }
 
@@ -175,7 +177,7 @@ function mountInd(ind, keep) {
   if (defaults && ind.params?.length < defaults.length) ind.params = [...ind.params, ...defaults.slice(ind.params.length)]; // ค่าที่บันทึกจากรุ่นก่อน
   const create = { name: ind.name, ...(ind.params?.length ? { calcParams: ind.params } : {}), ...indColors(ind) };
   ind.pane = main ? 'candle_pane' : keep?.id ?? ind.pane ?? 'ind_' + Math.random().toString(36).slice(2);
-  chart.createIndicator(create, main, main ? { id: 'candle_pane' } : { id: ind.pane, height: keep?.height ?? height ?? 110 });
+  chart.createIndicator(create, main, main ? { id: 'candle_pane' } : { id: ind.pane, height: keep?.height ?? height ?? 110 }); def(ind.name).onMount?.(ind);
 }
 // indicator ที่เราเขียนเองอ่านสีจาก extendData ส่วนของ library อ่านจาก styles.lines ตามลำดับเส้น
 function lineFigures(ind) {
@@ -202,7 +204,7 @@ function addInd(name) {
   const ind = { name }; mountInd(ind);
   const made = chart.getIndicatorByPaneId(ind.pane, name);
   ind.params = [...(made?.calcParams ?? [])];
-  state.inds.push(ind); save(); if (finger) setTimeout(placeMax);
+  state.inds.push(ind); save(); if (finger) setTimeout(placeMax); ANY.emit('added', name);
 }
 /* ---------- ขยาย pane เดียวให้เต็มกราฟ (ปุ่มมุมขวาบนของ pane, ดับเบิลคลิก, Esc = คืน) ---------- */
 let maxed = null; // { id, heights } ความสูงเดิมไว้คืน
@@ -266,9 +268,9 @@ function removeInd(ind) {
   if (ind.pane !== 'candle_pane') for (const [s, list] of Object.entries(state.drawings)) { // เส้นที่วาดในช่องนี้ไปพร้อมกับช่อง
     list.filter(d => d.pane === ind.pane).forEach(d => chart.removeOverlay(d.id)); state.drawings[s] = list.filter(d => d.pane !== ind.pane);
   }
-  chart.removeIndicator(ind.pane, ind.name); state.inds = state.inds.filter(i => i !== ind); save(); if (finger) setTimeout(placeMax); }
+  chart.removeIndicator(ind.pane, ind.name); def(ind.name).onRemove?.(ind); state.inds = state.inds.filter(i => i !== ind); save(); if (finger) setTimeout(placeMax); }
 function editInd(ind) {
-  const d = def(ind.name), isList = d.params === 'list';
+  const d = def(ind.name), isList = d.params === 'list'; if (d.onEdit) return d.onEdit(ind);
   const lines = lineFigures(ind), hasParams = isList || d.params.length > 0;
   if (!hasParams && !lines.length) return;
   const fields = isList ? [['ค่า Length (คั่นด้วย ,)', ind.params.join(', ')]] : d.params.map((l, i) => [l, ind.params[i]]);
@@ -286,11 +288,14 @@ function editInd(ind) {
     chart.overrideIndicator({ name: ind.name, ...(hasParams ? { calcParams: nums } : {}), ...indColors(ind) }, ind.pane); save();
   });
 }
-function openForm(title, fields, submit) {
+// fields = [ชื่อ, ค่า, ชนิดของ input | รายการ [ค่า, ข้อความ] | 'textarea' | 'head' = หัวข้อ, คำอธิบาย], extra = ปุ่มเพิ่ม [ข้อความ, ทำอะไร]
+function openForm(title, fields, submit, extra = []) {
   $('setTitle').textContent = title; $('setErr').textContent = '';
-  $('setBody').replaceChildren(...fields.map(([l, v, type]) => el('label', {}, l, el('input', { type: type ?? 'text', ...(type === 'checkbox' ? { checked: v } : { value: v }), autocomplete: 'off' }))));
-  $('setForm').onsubmit = e => { const err = submit([...$('setBody').querySelectorAll('input')].map(i => i.type === 'checkbox' ? i.checked : i.value.trim())); if (err) { e.preventDefault(); $('setErr').textContent = err; } };
-  $('setDlg').showModal(); $('setBody').querySelector('input')?.select();
+  $('setBody').replaceChildren(...fields.map(([l, v, type, hint]) => type === 'head' ? el('b', { className: 'setHead', textContent: l }) : el('label', hint ? { title: hint } : {}, hint ? `${l} ⓘ` : l,
+    Array.isArray(type) ? (() => { const s = el('select', {}, ...type.map(([value, textContent]) => el('option', { value, textContent }))); s.value = v; return s; })() : type === 'textarea' ? el('textarea', { value: v, rows: 3 }) : el('input', { type: type ?? 'text', ...(type === 'checkbox' ? { checked: v } : { value: v }), autocomplete: 'off' }))));
+  $('setMore').replaceChildren(...extra.map(([textContent, act]) => el('button', { type: 'button', textContent, onclick: () => { $('setDlg').close(); act(); } })));
+  $('setForm').onsubmit = e => { const err = submit([...$('setBody').querySelectorAll('input,select,textarea')].map(i => i.type === 'checkbox' ? i.checked : i.value.trim())); if (err) { e.preventDefault(); $('setErr').textContent = err; } };
+  $('setDlg').showModal(); $('setBody').querySelector('input')?.select?.();
 }
 
 /* ---------- เครื่องมือวาด ---------- */
@@ -488,8 +493,8 @@ function bindFib() {
   FIB.live = () => {
     if (hideDraw || !fibTol()) return [];
     const ids = [...drawings().filter(d => d.name === 'fibonacciLine').map(d => d.id), ...(activeDraw?.name === 'fibonacciLine' ? [activeDraw.id] : [])];
-    const fibs = ids.map(id => chart.getOverlayById(id)).filter(o => o?.points.length > 1 && (o.paneId ?? 'candle_pane') === 'candle_pane' && o.points.every(p => Number.isFinite(p.value)));
-    return fibs.length < 2 ? [] : FIB.clusters(fibs.map(o => ({ id: o.id, a: o.points[0].value, b: o.points[1].value, x: Math.min(...o.points.map(barAt)), f: FIB.of(o.extendData) })), fibTol() / 100);
+    const fibs = ANY.run('fibIds', ids).map(id => chart.getOverlayById(id)).filter(o => o?.points.length > 1 && (o.paneId ?? 'candle_pane') === 'candle_pane' && o.points.every(p => Number.isFinite(p.value)));
+    return fibs.length < 2 ? [] : ANY.run('fibClusters', FIB.clusters(ANY.run('fibSets', fibs.map(o => ({ id: o.id, a: o.points[0].value, b: o.points[1].value, x: Math.min(...o.points.map(barAt)), f: FIB.of(o.extendData) }))), fibTol() / 100));
   };
   chart.createOverlay({ name: 'fibCluster', id: 'fibCluster', groupId: 'cluster', lock: true, zLevel: 9, points: [{ value: 0 }] }, 'candle_pane');
 }
@@ -648,12 +653,12 @@ const drawSyms = picker($('symInput'), $('symList'), q => { const r = findSyms(q
   if (!state.watch.includes(s.name)) { state.watch.push(s.name); save(); renderWatch(); subscribe(); }
 }, q => [el('p', { textContent: `ไม่พบ "${q}" ในแหล่งราคาที่ใช้อยู่` }), ...(typeof WEB === 'undefined' ? [] : [el('p', { textContent: 'หุ้นไทย TFEX และราคาจาก Exness ใช้ได้ในโปรแกรมที่ลงในคอม (ฟรี)' })]),
   el('button', { className: 'big soft', textContent: 'ดูแหล่งราคาอื่น', onclick: () => { $('symDlg').close(); SETUP.open(); } })]);
-const drawInds = picker($('indInput'), $('indList'), q => INDICATORS.filter(d => `${d.label} ${d.desc}`.toLowerCase().includes(q)).sort((a, b) => (b.name === 'MEEKSTORSI') - (a.name === 'MEEKSTORSI')), d => addInd(d.name));
+const drawInds = picker($('indInput'), $('indList'), q => INDICATORS.filter(d => !d.off && `${d.label} ${d.desc}`.toLowerCase().includes(q)).sort((a, b) => (b.name === 'MEEKSTORSI') - (a.name === 'MEEKSTORSI')), d => addInd(d.name));
 function openSymbols(add, text = '') { adding = add; $('symTitle').textContent = add ? 'เพิ่มในรายการที่ดู' : 'เลือกตัวที่จะดู'; $('symInput').value = text; drawSyms(); $('symDlg').showModal(); $('symInput').focus(); }
 
 /* ---------- ปุ่มและคีย์ลัด ---------- */
 function bind() {
-  bindFib(); bindVp(); REPLAY.init(); SETUP.init();
+  bindFib(); bindVp(); REPLAY.init(); SETUP.init(); PINE.init();
   $('replayBtn').onclick = e => { REPLAY.toggle(); e.currentTarget.blur(); };
   $('tfs').append(...Object.entries(TF).filter(([k]) => !MORE_TF.includes(k)).map(([k, [label]]) => { const b = el('button', { textContent: label, onclick: () => setTf(k) }); b.dataset.tf = k; return b; }));
   $('moreTf').append(el('option', { value: '', textContent: 'อื่นๆ', hidden: true }), ...MORE_TF.map(k => el('option', { value: k, textContent: TF[k][0] })));
@@ -698,7 +703,8 @@ function bind() {
   document.querySelectorAll('dialog').forEach(d => d.addEventListener('mousedown', e => { if (e.target === d) d.close(); }));
   $('chart').addEventListener('contextmenu', e => e.preventDefault());
   document.addEventListener('keydown', e => {
-    if (document.querySelector('dialog[open]') || /INPUT|SELECT/.test(e.target.tagName)) return;
+    if (document.querySelector('dialog[open]') || /INPUT|SELECT|TEXTAREA/.test(e.target.tagName)) return;
+    if (!e.ctrlKey && !e.altKey && !e.metaKey && ANY.emit('key', e)) return e.preventDefault();
     if ((e.ctrlKey || e.metaKey) && (e.code === 'KeyZ' || e.code === 'KeyY')) { e.preventDefault(); return e.code === 'KeyY' || e.shiftKey ? redo() : undo(); }
     if (e.key === 'Escape') { if (paneDrag) endPaneDrag(false); else if (activeDraw) cancelDraw(); else restorePanes(); }
     else if ((e.key === 'Delete' || e.key === 'Backspace') && selected && !lockDraw) deleteDrawing(selected);
@@ -717,4 +723,4 @@ async function start() {
   if (!info(state.symbol)) state.symbol = (symbols.find(s => /^(XAUUSD|GOLD)/i.test(s.name)) ?? shown[0] ?? symbols[0]).name;
   load(); connect();
 }
-initChart(); buildTools(); bind(); start();
+initChart(); buildTools(); bind(); ANY.emit('start'); start();

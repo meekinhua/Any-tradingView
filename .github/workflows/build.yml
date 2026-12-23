@@ -19,6 +19,7 @@ jobs:
           python-version: "3.12"
       - run: python -m pip install -q -r app/requirements.txt pytest httpx
       - run: python -X utf8 -m pytest -q tests
+      - run: node tests/pine-check.js
 
   version:
     runs-on: ubuntu-latest
@@ -81,6 +82,7 @@ jobs:
           python-version: "3.12"
       - run: python -m pip install -q -r app/requirements.txt pytest httpx
       - run: python -X utf8 -m pytest -q tests
+      - run: node tests/pine-check.js
       - run: python -X utf8 tools/build_release.py mac-arm64 mac-x64
       - run: cp install-mac.sh dist/
       - &try

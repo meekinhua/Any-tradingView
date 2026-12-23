@@ -91,13 +91,15 @@ const WEB = (() => {
     status: async () => { await names().catch(() => {}); return { provider: src.name, connected: true, label: src.label, late: src.late }; },
     symbols: names,
     bars: q => { if (!FRAME[q.tf]) throw new Deny('timeframe ไม่ถูกต้อง'); return src.bars(q.symbol, q.tf, Math.min(5000, Math.max(1, +q.count || 1500)), +q.before || undefined); },
-    spec: q => src.spec(q.symbol), trade: () => paper.snapshot(), 'trade/history': () => paper.history(), marks: async () => read('marks', []),
+    spec: q => src.spec(q.symbol), trade: () => paper.snapshot(), 'trade/history': () => paper.history(), marks: async () => read('marks', []), pine: async () => read('pine', []),
     setup: async () => ({ app: 'any-tradingview', web: true, version: APP.version, repo: APP.repo, link: APP.exness_link, source: src.name, using: src.name, autoUpdate: true, saved: true, mt5Path: null, mt5: { supported: false, installed: [], running: false }, errors: [], updated: [fresh, fresh = null][0],
       sources: all.map(s => ({ name: s.name, label: s.label, desc: s.desc, file: !!s.file, custom: false })) }),
   };
   const POST = {
     'trade/order': b => once('order', b), 'trade/modify': b => once('modify', b), 'trade/close': b => once('close', b), 'trade/reset': b => once('reset', b), options: async () => ({}),
     marks: async m => { const list = read('marks', []), i = list.findIndex(x => x.id === m.id), row = { ...m, made: list[i]?.made ?? Date.now() }; if (i < 0) list.push(row); else list[i] = row; write('marks', list); return row; },
+    pine: async ({ name, code }) => { if (!name?.trim() || !code?.trim()) throw new Deny('ยังไม่มีโค้ด'); write('pine', [...read('pine', []).filter(x => x.name !== name), { name, code, from: '' }]); return {}; },
+    'pine/delete': async ({ name }) => { write('pine', read('pine', []).filter(x => x.name !== name)); return {}; },
     'marks/delete': async ({ id }) => { write('marks', read('marks', []).filter(x => x.id !== id)); return {}; },
     source: async ({ name }) => { const next = find(name); if (!next) throw new Deny('ไม่มีแหล่งราคานี้'); await next.symbols(); write('source', name); if (forced) history.replaceState(null, '', location.pathname); src = next; return { provider: name, connected: true }; },
   };
@@ -106,6 +108,7 @@ const WEB = (() => {
     try { const fn = (post ? POST : GET)[name]; if (!fn) throw new Deny('ไม่มีคำสั่งนี้'); return new Response(JSON.stringify(await fn(post ? JSON.parse(opt.body) : Object.fromEntries(u.searchParams)) ?? {}), { headers: { 'content-type': 'application/json' } }); }
     catch (e) { if (!(e instanceof Deny || e instanceof SourceError)) console.error(e); return new Response(JSON.stringify({ detail: e.name === 'QuotaExceededError' ? 'พื้นที่เก็บของ browser เต็ม' : e.message }), { status: e instanceof Deny ? 400 : 503, headers: { 'content-type': 'application/json' } }); }
   }
+  window.PINE_FILES = read('pine', []); // รุ่นลงเครื่องได้จาก custom/list.js
   window.fetch = (url, opt) => typeof url === 'string' && url.startsWith('/api/') ? answer(url, opt) : realFetch(url, opt);
 
   // แทน /ws: ส่งแท่งล่าสุดและราคาของ watchlist เมื่อมีอะไรเปลี่ยน

@@ -19,6 +19,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
+import addons
 import boot
 import setup
 from vault import Vault
@@ -99,6 +100,12 @@ class Mark(BaseModel):
 
 class MarkId(BaseModel):
     id: str = Field(max_length=40)
+
+
+class PineScript(BaseModel):
+    """สคริปต์ Pine ที่ผู้ใช้วาง เก็บเป็นไฟล์ custom/pine/ชื่อ.pine"""
+    name: str = Field(min_length=1, max_length=80)
+    code: str = Field("", max_length=600_000)
 
 
 class Pick(BaseModel):
@@ -383,9 +390,31 @@ def create_app(provider, interval=0.4, paper=None, marks=None, data=None, custom
     @app.get("/custom/list.js")
     async def custom_list():
         """แทรก <script> ของทุกไฟล์ใน custom/indicators แยกไฟล์กัน ไฟล์เดียวพังตัวอื่นยังขึ้น"""
-        files = sorted(p for p in (custom / "indicators").glob("*.js") if not p.name.startswith("_")) if custom else []
-        tags = "".join(f'<script src="custom/indicators/{quote(p.name)}?{p.stat().st_mtime_ns}"></script>' for p in files)
-        return Response(f"document.write({json.dumps(tags)});".replace("</", "<\\/"), media_type="text/javascript", headers={"Cache-Control": "no-store"})
+        files, bad = addons.files(custom)
+        ref = [f"{quote(p.relative_to(custom).as_posix())}?{p.stat().st_mtime_ns}" for p in files]
+        tags = "".join(f'<link rel="stylesheet" href="custom/{r}">' if ".css?" in r else f'<script src="custom/{r}"></script>' for r in ref)
+        seed = f"window.PINE_FILES = {json.dumps(addons.pine(custom))}; customErrors.push(...{json.dumps(bad)});\n"
+        return Response(seed + f"document.write({json.dumps(tags)});".replace("</", "<\\/"), media_type="text/javascript", headers={"Cache-Control": "no-store"})
+
+    @app.get("/api/pine")
+    async def pine_list():
+        return await call(addons.pine, custom)
+
+    @app.post("/api/pine", dependencies=[Depends(same_site)])
+    async def pine_put(s: PineScript):
+        try:
+            await call(addons.pine_put, custom, s.name, s.code)
+        except (ValueError, OSError) as e:
+            raise HTTPException(400, str(e)) from e
+        return {}
+
+    @app.post("/api/pine/delete", dependencies=[Depends(same_site)])
+    async def pine_drop(s: PineScript):
+        try:
+            await call(addons.pine_drop, custom, s.name)
+        except (ValueError, OSError) as e:
+            raise HTTPException(400, str(e)) from e
+        return {}
 
     @app.get("/api/marks")
     async def mark_list():
@@ -463,8 +492,8 @@ def create_app(provider, interval=0.4, paper=None, marks=None, data=None, custom
             for t in tasks:
                 t.cancel()
 
-    if custom and (custom / "indicators").exists():
-        app.mount("/custom/indicators", FreshStatic(directory=custom / "indicators"))
+    for d in ("indicators", "plugins") if custom else ():
+        app.mount(f"/custom/{d}", FreshStatic(directory=custom / d, check_dir=False))
     app.mount("/", FreshStatic(directory=STATIC, html=True))
     return app
 
