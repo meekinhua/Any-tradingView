@@ -7,24 +7,24 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
-concurrency:
-  group: build-${{ github.ref }}
 
 jobs:
   test:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [windows-latest, macos-latest]
-    runs-on: ${{ matrix.os }}
+    runs-on: windows-latest
     timeout-minutes: 20
-    steps:
+    steps: &test
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
       - run: python -m pip install -q -r app/requirements.txt pytest httpx
       - run: python -X utf8 -m pytest -q tests
+
+  # แยกจาก test เพราะเครื่อง Mac ของ GitHub คิวยาวบางวัน รุ่นเว็บไม่ต้องรอ
+  test-mac:
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps: *test
 
   version:
     runs-on: ubuntu-latest
@@ -75,7 +75,7 @@ jobs:
           if-no-files-found: error
 
   mac:
-    needs: [test, version]
+    needs: [test, test-mac, version]
     if: needs.version.outputs.new == 'true'
     runs-on: macos-latest
     timeout-minutes: 20
@@ -112,6 +112,7 @@ jobs:
     needs: [version, windows, mac]
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
     runs-on: ubuntu-latest
+    concurrency: release
     permissions:
       contents: write
     steps:
@@ -126,12 +127,14 @@ jobs:
           TAG: ${{ needs.version.outputs.tag }}
         run: |
           ls -l files
+          if gh release view "$TAG" >/dev/null 2>&1; then echo "$TAG มีแล้ว"; exit 0; fi
           gh release create "$TAG" files/* --target "$GITHUB_SHA" --title "Any TradingView $TAG" --notes-file docs/WHATSNEW.txt
 
   web:
     needs: test
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
     runs-on: ubuntu-latest
+    concurrency: pages
     permissions:
       pages: write
       id-token: write
