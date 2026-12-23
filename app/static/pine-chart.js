@@ -39,7 +39,7 @@ const PINE = (() => {
     try {
       let bars = S.list.map(({ timestamp, open, high, low, close, volume }) => ({ timestamp, open, high, low, close, volume }));
       if (S.strategy) { if (S.past?.at !== at) { const old = await api('bars', { symbol: state.symbol, tf: state.tf, count: 5000 }); S.past = { at, old }; } bars = S.past.old.filter(b => b.timestamp < bars[0].timestamp).concat(bars); }
-      const env = { symbol: state.symbol, desc: info(state.symbol)?.description ?? '', tf: PINE_TF[state.tf], digits: digits(state.symbol), digitsOf: Object.fromEntries(symbols.map(s => [s.name, s.digits])), offset: state.offset ?? 0, now: serverNow(), bg: state.theme === 'dark' ? '#131722' : '#FFFFFF', fg: state.theme === 'dark' ? '#D1D4DC' : '#131722', inputs: ind.inputs ?? {}, data: {} };
+      const env = envOf(state.symbol, state.tf, ind.inputs, serverNow());
       let out; for (let n = 0; n < 12; n++) { out = await ask(S, bars, env); if (!out.need) break; await Promise.all(out.need.map(async k => { env.data[k] = await feed(k, bars, at); })); if (at !== where()) return; }
       if (out.need) throw new Error('request.security เรียกข้อมูลต่อกันหลายชั้นเกินไป'); if (at !== where()) return; S.err = null; S.slow = out.ms; S.missing = Object.keys(env.data).filter(k => !env.data[k]).map(k => k.replace('|', ' ')); S.out = { ...out, at, time: bars.map(b => b.timestamp) }; ranges(S);
     } catch (e) { if (e.gone) return; if (at === where()) { S.err = e; if (e.slow || /นานเกินไป/.test(e.message)) S.halt = halted(S); if (!e.own) console.warn('pine', S.name, e); } } finally { S.busy = false; if (S.want !== key && !S.halt && mounted(S)) { S.want = ''; kick(S); } }
@@ -49,12 +49,17 @@ const PINE = (() => {
     S.worker ??= new Worker('pine.js'); const w = S.worker, id = S.call = (S.call ?? 0) + 1, end = f => x => { clearTimeout(t); S.job = null; f(x); }, fail = end(no), t = setTimeout(() => { w.terminate(); S.worker = null; fail(Object.assign(new Error('ทำงานนานเกินไป จึงหยุดให้ กดบันทึกโค้ดหรือเปลี่ยน TF เพื่อลองใหม่'), { slow: true })); }, 15000); S.job = fail;
     w.onmessage = ({ data: m }) => { if (m.id !== id) return; if (m.error) fail(Object.assign(new Error(m.error), { line: m.line, own: m.own })); else end(done)(m.out); }; w.onerror = e => { w.terminate(); S.worker = null; fail(new Error(e.message || 'เปิดตัวอ่าน Pine ไม่ได้')); }; w.postMessage({ id, code: S.code, libs: isUsing(S.code) ? libs() : {}, bars, env });
   });
+  const envOf = (symbol, tf, inputs, now) => ({ symbol, desc: info(symbol)?.description ?? '', tf: PINE_TF[tf], digits: digits(symbol), digitsOf: Object.fromEntries(symbols.map(s => [s.name, s.digits])), offset: state.offset ?? 0, now, bg: state.theme === 'dark' ? '#131722' : '#FFFFFF', fg: state.theme === 'dark' ? '#D1D4DC' : '#131722', inputs: inputs ?? {}, data: {} });
+  async function compute(job, S, bars, { symbol, tf, inputs }) { // รันนอกกราฟด้วยราคาจริง ให้ตัวแจ้งเตือนใช้ มี Worker ของตัวเอง
+    if (ready(S).bad) throw S.bad; job.code = S.code; bars = bars.map(({ timestamp, open, high, low, close, volume }) => ({ timestamp, open, high, low, close, volume })); const env = envOf(symbol, tf, inputs, Date.now() + (state.offset ?? 0) * 36e5);
+    for (let n = 0; n < 12; n++) { const out = await ask(job, bars, env); if (!out.need) return out; await Promise.all(out.need.map(async k => { env.data[k] = await feed(k, bars, `${symbol}|${tf}`, live); })); } throw new Error('request.security เรียกข้อมูลต่อกันหลายชั้นเกินไป');
+  }
   const isUsing = code => /^\s*import\s/m.test(code);
   const symbolOf = s => { const up = s.toUpperCase(), has = f => symbols.find(x => f(x.name.toUpperCase()))?.name; return has(n => n === up) ?? has(n => n.startsWith(up) && n.length - up.length <= 2) ?? has(n => up.startsWith(n) && up.length - n.length <= 1); }; // XAUUSD ของ TradingView = XAUUSDm ของโบรกเกอร์
-  async function feed(key, bars, at) {
-    const i = key.lastIndexOf('|'), sym = symbolOf(key.slice(0, i)), want = key.slice(i + 1); if (!sym || /S$|T$/.test(want)) return null; const ms = PINE_CORE.tfMs(want), id = [at, REPLAY.on ? REPLAY.T : '', bars.at(-1).timestamp, sym, want].join('|'), old = feeds.get(id); if (old && (REPLAY.on || Date.now() - old.t < 5000)) return old.job;
+  async function feed(key, bars, at, get = api) {
+    const i = key.lastIndexOf('|'), sym = symbolOf(key.slice(0, i)), want = key.slice(i + 1); if (!sym || /S$|T$/.test(want)) return null; const ms = PINE_CORE.tfMs(want), id = [at, REPLAY.on ? REPLAY.T : '', bars.at(-1).timestamp, sym, want, get === api ? '' : 'live'].join('|'), old = feeds.get(id); if (old && (REPLAY.on || Date.now() - old.t < 5000)) return old.job;
     let tf = TF_OF[want]; if (!tf) tf = Object.keys(TF).filter(k => TF[k][1] < ms && ms % TF[k][1] === 0 && k !== 'MN1' && k !== 'W1').sort((a, b) => TF[b][1] - TF[a][1])[0]; if (!tf) return null; // TF ที่ไม่มีให้เลือก เช่น 45 นาที ประกอบจากแท่งเล็ก
-    const step = TF[tf][1], count = Math.min(5000, Math.max(500, Math.ceil((bars.at(-1).timestamp - bars[0].timestamp) / step) + 300 * Math.ceil(ms / step))), job = api('bars', { symbol: sym, tf, count }).then(list => { if (TF_OF[want]) return list; const m = new Map(); for (const b of list) { const t = Math.floor(b.timestamp / ms) * ms, x = m.get(t); if (!x) m.set(t, { ...b, timestamp: t }); else { x.high = Math.max(x.high, b.high); x.low = Math.min(x.low, b.low); x.close = b.close; x.volume += b.volume; } } return [...m.values()]; });
+    const step = TF[tf][1], count = Math.min(5000, Math.max(500, Math.ceil((bars.at(-1).timestamp - bars[0].timestamp) / step) + 300 * Math.ceil(ms / step))), job = get('bars', { symbol: sym, tf, count }).then(list => { if (TF_OF[want]) return list; const m = new Map(); for (const b of list) { const t = Math.floor(b.timestamp / ms) * ms, x = m.get(t); if (!x) m.set(t, { ...b, timestamp: t }); else { x.high = Math.max(x.high, b.high); x.low = Math.min(x.low, b.low); x.close = b.close; x.volume += b.volume; } } return [...m.values()]; });
     if (feeds.size > 40) feeds.clear(); feeds.set(id, { t: Date.now(), job }); job.catch(() => feeds.delete(id)); return job;
   }
   function ranges(S) { // ช่วงราคาของแต่ละแท่ง ให้แกนด้านขวาพอดีกับเส้น
@@ -229,5 +234,6 @@ const PINE = (() => {
     $('stage').addEventListener('mousemove', e => { const r = $('chart').getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top; let t = ''; for (const S of all.values()) if (S.hits && mounted(S)) for (const h of Object.values(S.hits)) { const top = h.hits.length && h.pane ? chart.getSize(h.pane)?.top : null; if (top != null) t = h.hits.find(q => x >= q[0] && x <= q[0] + q[2] && y - top >= q[1] && y - top <= q[1] + q[3])?.[4] ?? t; } if ($('chart').title !== t) $('chart').title = t; });
   }
   for (const s of window.PINE_FILES ?? []) register(s.name, s.code, s.from);
-  return { init, open, keep, all, get busy() { return saving > 0 || [...all.values()].some(s => mounted(s) && (s.busy || s.timer)); } };
+  const alerts = S => { if (isLib(S.code) || !/\balert(condition)?\s*\(|^[ \t]*strategy\s*\(/m.test(S.code)) return null; const p = ready(S).prog; return p && (p.alerts.alert || p.alerts.conds.length || S.strategy) ? p.alerts : null; };
+  return { init, open, keep, all, mounted, compute, alerts, worker: () => ({}), strategy: S => ready(S).strategy, get busy() { return saving > 0 || [...all.values()].some(s => mounted(s) && (s.busy || s.timer)); } };
 })();

@@ -13,6 +13,7 @@
     <option value="ohlc">แท่ง OHLC</option><option value="area">พื้นที่</option>
   </select><i></i>
   <button id="indBtn">ƒx Indicators</button><i></i>
+  <button id="alertBtn" title="เตือนเมื่อราคาแตะ หรือสคริปต์ Pine มีสัญญาณ">🔔 เตือน</button><i></i>
   <button id="replayBtn" title="ย้อนเวลาแล้วเดินทีละแท่ง ไม่เห็นอนาคต">⏮ Replay</button><button id="markBtn" hidden title="จิ้มบนกราฟว่าจะเข้าและออกตรงไหน เก็บไว้ทบทวน ไม่ใช่การส่งออเดอร์ (กด = จะซื้อ, - จะขาย)">จุดของผม</button><i></i>
   <button id="undoBtn" title="เลิกทำเส้นที่วาด (Ctrl+Z)" aria-label="เลิกทำ">↶</button>
   <button id="redoBtn" title="ทำซ้ำ (Ctrl+Y)" aria-label="ทำซ้ำ">↷</button>
@@ -47,7 +48,7 @@
       <div class="tRow"><label><input type="checkbox" id="tTpOn"> TP</label><input id="tTp" inputmode="decimal" autocomplete="off" aria-label="ราคา TP"><span id="tTpSum" class="up"></span></div>
       <div class="tRow"><label for="tPct">เสี่ยง %</label><input id="tPct" inputmode="decimal" autocomplete="off"><button id="tCalc" title="หา lot ที่โดน SL แล้วเสียไม่เกิน % นี้ของพอร์ต">คิด lot ให้</button></div>
       <div id="tRisk"></div><div id="tErr" class="err" role="alert"></div><button id="tGo"></button></div>
-    <div id="toast" role="status" hidden></div>
+    <div id="toast" role="status" hidden></div><div id="alertPop" role="status"></div>
     <div id="drawBar" role="toolbar" aria-label="แก้เส้นที่เลือก" hidden><span id="fibPick" role="group" aria-label="สีของ Fib ชุดนี้" hidden></span><input id="drawColor" type="color" title="สี" aria-label="สี">
       <select id="drawSize" title="ความหนา" aria-label="ความหนา"><option value="1">1px</option><option value="2">2px</option><option value="3">3px</option><option value="4">4px</option></select>
       <button id="fillBtn" title="เปิดปิดสีพื้นระหว่างเส้น" hidden>พื้น</button><button id="fibBtn" title="ตั้งระดับและสี (หรือดับเบิลคลิกที่เส้น)" hidden>⚙ ระดับ/สี</button>
@@ -79,6 +80,8 @@
   <textarea id="pineCode" spellcheck="false" autocomplete="off" autocapitalize="off" aria-label="โค้ด Pine Script" placeholder="ก๊อปโค้ดทั้งหมดจาก Pine Editor ของ TradingView มาวางตรงนี้ ขึ้นกราฟให้เลย"></textarea>
   <div id="pineErr" class="err" role="alert"></div>
   <div class="dlgFoot"><button type="button" id="pineFile">เปิดไฟล์</button><button type="button" id="pineDemo">ตัวอย่าง</button><button type="button" id="pineDel" hidden>ลบ</button><span class="grow"></span><button class="primary" type="submit" id="pineGo">ใส่กราฟ</button></div></form></dialog>
+<dialog id="alertDlg"><div class="dlgHead"><b>แจ้งเตือน</b><button data-close aria-label="ปิด">✕</button></div>
+  <div id="alertBody"><form id="alertForm"></form><div id="alertErr" class="err" role="status"></div><div id="alertStay"></div><div id="alertList"></div><div id="alertLog"></div></div></dialog>
 <dialog id="testDlg"><div class="dlgHead"><b id="testTitle"></b><button data-close aria-label="ปิด">✕</button></div><div id="testBody"></div></dialog>
 <dialog id="fibDlg"><form method="dialog" id="fibForm" novalidate><div class="dlgHead"><b>Fibonacci</b><button type="button" data-close>✕</button></div>
   <div id="fibMain"><span class="grow"></span><label>สีหลัก <input type="color" id="fibAll"></label></div>
@@ -92,5 +95,5 @@
 <dialog id="srcDlg"><div class="dlgHead"><b id="srcTitle">ใช้ราคาจากไหนดี</b><button data-close aria-label="ปิด">✕</button></div>
   <div id="srcBody"></div></dialog>
 <dialog id="helpDlg"><div class="dlgHead"><b>วิธีใช้</b><button data-close aria-label="ปิด">✕</button></div><div id="helpBody"></div></dialog>
-<script src="vendor/klinecharts.min.js"></script><script src="indicators.js"></script><script src="plugins.js"></script><script src="pine.js"></script><script src="custom/list.js"></script><script src="setup.js"></script><script src="replay.js"></script><script src="mark.js"></script><script src="pine-chart.js"></script><script src="app.js"></script><script src="trade.js"></script>
+<script src="vendor/klinecharts.min.js"></script><script src="indicators.js"></script><script src="plugins.js"></script><script src="pine.js"></script><script src="custom/list.js"></script><script src="setup.js"></script><script src="replay.js"></script><script src="mark.js"></script><script src="pine-chart.js"></script><script src="alert.js"></script><script src="app.js"></script><script src="trade.js"></script>
 </body></html>

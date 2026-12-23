@@ -345,7 +345,7 @@ iff:condition then _else`.split('\n').map(l => { const i = l.indexOf(':'); retur
   }
   function compile(src, libs = {}) {
     const L = lex(src), version = L.version || 4, tree = shelve(parse(L), libs); known ??= new Set(Object.keys(lib(null)));
-    const top = [], plots = [], secs = [], inputs = [], notes = new Set(), bad = new Map(), funcs = new Map(), types = new Map(), enums = new Map(), indexed = new Set(); let uid = 0, meta = null, fnDepth = 0;
+    const top = [], plots = [], secs = [], inputs = [], notes = new Set(), bad = new Map(), funcs = new Map(), types = new Map(), enums = new Map(), indexed = new Set(), calls = { alert: false, conds: [] }; let uid = 0, meta = null, fnDepth = 0;
     const fail = (msg, n) => { throw new PineError(msg, n.line); }, str = JSON.stringify, id = () => ++uid;
     const walk = (n, f) => { if (!n || typeof n !== 'object') return; if (Array.isArray(n)) return n.forEach(x => walk(x, f)); if (n.k) f(n); for (const k in n) if (typeof n[k] === 'object') walk(n[k], f); };
     walk(tree, n => { if (n.k === 'idx' && n.o.k === 'id') indexed.add(n.o.name); if (n.k === 'type') types.set(n.name, n); if (n.k === 'enum') enums.set(n.name, n); });
@@ -440,7 +440,10 @@ iff:condition then _else`.split('\n').map(l => { const i = l.indexOf(':'); retur
       if (p === 'request.security' || p === 'request.security_lower_tf') {
         const a = match(SIG[p], args, n, p), k = n.sec = secs.length; if (!a[2]) fail(`${p} ต้องมี symbol, timeframe และค่าที่จะเอา`, n); secs.push(null); const who = owner(), was = hold, box = `Q${id()}`, from = `${a[0] ? ex(a[0]) : '""'},${a[1] ? ex(a[1]) : '""'}`; hold = box; const want = wrap(ex(a[2])); hold = was; const code = `R.sec(${k},${who || 'null'},${from},${box}=>${want},${p.endsWith('tf') ? `0,0,${a[2].k === 'tup' ? a[2].a.length + 1 : 1}` : `${a[3] ? ex(a[3]) : 0},${a[4] ? ex(a[4]) : 0},0`})`; secs[k] = a[2]; return code;
       }
-      if (p === 'alert' || p === 'alertcondition') notes.add('alert');
+      if (p === 'alert' || p === 'alertcondition') { // k = จุดที่เรียก ใช้แยกว่าแท่งนี้จุดนี้เตือนไปแล้วหรือยัง
+        const a = match(SIG[p], args, n, p), k = id(); notes.add('alert'); if (p === 'alert') { calls.alert = true; return `R.tell('alert',${k},true,"",${a[0] ? ex(a[0]) : '""'},${a[1] ? ex(a[1]) : '""'})`; }
+        const at = calls.conds.length, t = lit(a[1]); calls.conds.push(t ? String(t) : `เงื่อนไข ${at + 1}`); return `R.tell('cond',${at},${a[0] ? ex(a[0]) : 'false'},${str(calls.conds[at])},${a[2] ? ex(a[2]) : '""'},"")`;
+      }
       if (p.startsWith('strategy.risk.') && !known.has(p)) { notes.add(p); return 'NaN'; }
       if (p.startsWith('tile.')) { notes.add('tile'); return '({$:"tile"})'; }
       if (RAW.includes(p)) return `R.draw(${str(p.split('.')[0])},[${args.filter(a => a.n === null).map(a => ex(a.v)).join(',')}],{${args.filter(a => a.n !== null).map(a => { if (!SIG[p].includes(a.n) && !['point', 'first_point', 'second_point', 'top_left', 'bottom_right'].includes(a.n)) fail(`${p} ไม่มีช่องชื่อ ${a.n}`, n); return `${a.n}:${ex(a.v)}`; }).join(',')}})`;
@@ -544,7 +547,7 @@ ${pre.join('')}
 ${code}
 };`;
     const deps = secs.map(n => reach(n));
-    return { version, meta, plots, js, deps, notes: [...notes], make: new Function('R', 'B', js) };
+    return { version, meta, plots, js, deps, alerts: calls, notes: [...notes], make: new Function('R', 'B', js) };
   }
 
   /* ---------- 5. เวลาและ Timeframe ---------- */
@@ -564,11 +567,19 @@ ${code}
     constructor(prog, bars, env, opt = {}) {
       const col = k => Float64Array.from(bars, b => b[k]), D = this.D = { open: col('open'), high: col('high'), low: col('low'), close: col('close'), volume: Float64Array.from(bars, b => b.volume ?? 0), time: col('timestamp'), index: Float64Array.from(bars, (_, i) => i) }, mix = f => Float64Array.from(bars, (_, i) => f(i));
       D.hl2 = mix(i => (D.high[i] + D.low[i]) / 2); D.hlc3 = mix(i => (D.high[i] + D.low[i] + D.close[i]) / 3); D.ohlc4 = mix(i => (D.open[i] + D.high[i] + D.low[i] + D.close[i]) / 4); D.hlcc4 = mix(i => (D.high[i] + D.low[i] + 2 * D.close[i]) / 4);
-      Object.assign(this, { prog, env, only: opt.only ?? null, seat: opt.seat, calls: [], depth: opt.depth ?? 0, n: bars.length, last: bars.length - 1, i: 0, inputs: [], plots: [], things: { label: new Set(), line: new Set(), box: new Set(), table: new Set(), polyline: new Set(), linefill: new Set() }, rec: [], secs: new Map(), count: 0, uid: 0 });
+      Object.assign(this, { prog, env, only: opt.only ?? null, seat: opt.seat, calls: [], depth: opt.depth ?? 0, n: bars.length, last: bars.length - 1, i: 0, inputs: [], plots: [], things: { label: new Set(), line: new Set(), box: new Set(), table: new Set(), polyline: new Set(), linefill: new Set() }, rec: [], said: [], secs: new Map(), count: 0, uid: 0 });
       this.tf = tfKey(env.tf).replace(/^1([DWM])$/, '$1'); this.tick = 10 ** -(env.digits ?? 2); this.intra = !/[DWM]$/.test(this.tf); this.period = prog.version >= 6 && /^[DWM]$/.test(this.tf) ? '1' + this.tf : this.tf; this.mult = parseInt(this.tf) || 1; this.max = { label: prog.meta.labels, line: prog.meta.lines, box: prog.meta.boxes, polyline: prog.meta.polylines };
       const lb = this.lib = lib(this); this.st = new Broker(this, prog.meta.strategy ?? {}, this.only !== null || !prog.meta.strategy); this.main = prog.make(this, lb);
     }
     go() { const need = this.env.need; for (let i = 0; i < this.n; i++) { this.i = i; this.beat(); this.st.bar(i); this.main(i); if (need.size) return; this.st.after(i); } }
+    tell(kind, k, on, title, msg, freq, more) { // เก็บเฉพาะแท่งท้ายๆ ที่ยังเตือนย้อนหลังได้
+      if (this.only !== null || on !== true && !(on > 0) || this.i < this.last - 300) return NaN; const i = this.i, st = this.st; this.said.push({ kind, k, i, t: this.D.time[i], title, msg: isNa(msg) ? '' : String(msg), freq: isNa(freq) ? '' : String(freq).replace('alert.freq_', ''), size: st.off ? 0 : st.pos, ...more }); return NaN;
+    }
+    words(a) { // {{close}} {{ticker}} {{plot_0}} ... แบบเดียวกับ TradingView
+      const D = this.D, i = a.i, num = v => isNa(v) ? 'NaN' : String(+Number(v).toFixed(8)), iso = t => new Date(t - (this.env.offset ?? 0) * 36e5).toISOString().slice(0, 19) + 'Z', o = a.order ?? {}, plot = v => v === undefined ? 'NaN' : num(v);
+      return a.msg.replace(/\{\{\s*(.*?)\s*\}\}/g, (all, w) => { let m; if (/^(open|high|low|close|volume)$/.test(w)) return num(D[w][i]); if ((m = w.match(/^plot_(\d+)$/))) return plot(this.plots[+m[1]]?.v?.[i]); if ((m = w.match(/^plot\((["'])(.*?)\1\)$/))) return plot(this.plots.find(p => p?.title === m[2])?.v?.[i]);
+        switch (w) { case 'ticker': return this.env.symbol; case 'exchange': return this.env.exchange ?? ''; case 'interval': return this.period; case 'time': return iso(D.time[i]); case 'timenow': return iso(this.env.now); case 'syminfo.currency': return 'USD'; case 'strategy.order.action': return o.dir > 0 ? 'buy' : o.dir < 0 ? 'sell' : ''; case 'strategy.order.contracts': return num(o.qty); case 'strategy.order.price': return num(o.price); case 'strategy.order.id': return o.id ?? ''; case 'strategy.order.comment': return o.note ?? ''; case 'strategy.order.alert_message': return o.say ?? ''; case 'strategy.position_size': return num(a.size); case 'strategy.market_position': return a.size > 0 ? 'long' : a.size < 0 ? 'short' : 'flat'; case 'strategy.market_position_size': return num(Math.abs(a.size)); default: return all; } });
+    }
     beat() { if ((++this.count & 4095) === 0 && Date.now() > this.env.until) throw new PineError('ทำงานนานเกินไป อาจวนไม่จบ หรือคำนวณหนักเกิน'); }
     future() { throw new PineError('ขอแท่งในอนาคตไม่ได้ ([ ] ต้องไม่ติดลบ)'); }
     empty(k) { throw new PineError(`อ่านช่อง ${k} ไม่ได้ เพราะตัวแปรยังว่าง (na)`); }
@@ -620,7 +631,7 @@ ${code}
     }
     result() {
       const plain = s => [...s].map(o => ({ ...o })), t = this.things;
-      return { test: this.prog.meta.strategy ? this.st.report() : null, inputs: Array.from(this.inputs, x => x ?? null), plots: Array.from(this.plots, p => { if (!p) return null; const c = p.color, one = c.length && c.every(x => x === c[0]) ? c[0] : undefined; return { ...p, color: one === undefined ? c : one, a: p.a?.k, b: p.b?.k }; }), labels: plain(t.label), lines: plain(t.line), boxes: plain(t.box), polylines: plain(t.polyline).map(p => ({ ...p, points: p.points.map(q => ({ ...q })) })), linefills: [...t.linefill].filter(f => t.line.has(f.line1) && t.line.has(f.line2)).map(f => ({ color: f.color, a: { ...f.line1 }, b: { ...f.line2 } })), tables: plain(t.table) };
+      return { alerts: this.said.map(a => ({ ...a, msg: this.words(a) })), test: this.prog.meta.strategy ? this.st.report() : null, inputs: Array.from(this.inputs, x => x ?? null), plots: Array.from(this.plots, p => { if (!p) return null; const c = p.color, one = c.length && c.every(x => x === c[0]) ? c[0] : undefined; return { ...p, color: one === undefined ? c : one, a: p.a?.k, b: p.b?.k }; }), labels: plain(t.label), lines: plain(t.line), boxes: plain(t.box), polylines: plain(t.polyline).map(p => ({ ...p, points: p.points.map(q => ({ ...q })) })), linefills: [...t.linefill].filter(f => t.line.has(f.line1) && t.line.has(f.line2)).map(f => ({ color: f.color, a: { ...f.line1 }, b: { ...f.line2 } })), tables: plain(t.table) };
     }
   }
 
@@ -647,7 +658,7 @@ ${code}
     place(kind, o) {
       if (this.off) return; const dir = o.direction === true || o.direction === 'strategy.long' ? 1 : -1, lvl = own(o, 'limit') || own(o, 'stop'); this.orders = this.orders.filter(x => x.id !== o.id || x.kind === 'close'); if (kind === 'entry' && this.full(dir)) return;
       const qty = own(o, 'qty') ? Math.abs(o.qty) : this.size(this.R.D.close[this.R.i]); const need = m => { if (!(m > 0)) return false; const now = this.pos * dir, to = kind === 'entry' && now < 0 ? qty : now + qty; return to > 0 && to * (o.limit ?? o.stop ?? this.R.D.close[this.R.i]) * m / 100 > this.equity * 1.000001; }; if (qty > 0 && need(this.m[dir > 0 ? 'margin_long' : 'margin_short'] ?? (this.R.prog.version < 6 ? 0 : 100))) { this.refused++; return; }
-      if (qty > 0) this.orders.push({ kind, id: String(o.id), dir, qty, limit: o.limit, stop: o.stop, market: !lvl, group: o.oca_name, type: o.oca_type, note: o.comment });
+      if (qty > 0) this.orders.push({ kind, id: String(o.id), dir, qty, limit: o.limit, stop: o.stop, market: !lvl, group: o.oca_name, type: o.oca_type, note: o.comment, say: o.alert_message, mute: o.disable_alert === true });
     }
     full(dir) { return this.open.length > 0 && this.open[0].dir === dir && this.open.length >= this.max; }
     entry(o) { this.place('entry', o); } order(o) { this.place('order', o); }
@@ -656,8 +667,8 @@ ${code}
       if (!live || !(this.open.some(fits) || this.orders.some(x => x.kind !== 'close' && fits(x)))) { if (i >= 0) this.exits.splice(i, 1); return; }
       const e = { ...o, key, fits }; if (this.R.prog.version < 6) { if (own(e, 'limit')) delete e.profit; if (own(e, 'stop')) delete e.loss; } if (i >= 0) this.exits[i] = e; else this.exits.push(e);
     }
-    close(o) { if (!this.off && this.open.some(t => t.id === o.id)) this.orders.push({ kind: 'close', market: true, only: o.id, id: `Close ${o.id}`, qty: o.qty, pct: o.qty_percent, note: o.comment, soon: o.immediately }); }
-    close_all(o) { if (!this.off && this.open.length) this.orders.push({ kind: 'close', market: true, id: 'Close all', note: o.comment, soon: o.immediately }); }
+    close(o) { if (!this.off && this.open.some(t => t.id === o.id)) this.orders.push({ kind: 'close', market: true, only: o.id, id: `Close ${o.id}`, qty: o.qty, pct: o.qty_percent, note: o.comment, soon: o.immediately, say: o.alert_message, mute: o.disable_alert === true }); }
+    close_all(o) { if (!this.off && this.open.length) this.orders.push({ kind: 'close', market: true, id: 'Close all', note: o.comment, soon: o.immediately, say: o.alert_message, mute: o.disable_alert === true }); }
     cancel(o) { this.orders = this.orders.filter(x => x.id !== o.id); this.exits = this.exits.filter(e => e.id !== o.id); } cancel_all() { this.orders = []; this.exits = []; }
     /* ราคาเดินในแท่ง: เปิด -> ปลายที่ใกล้กว่า -> อีกปลาย -> ปิด */
     bar(i) {
@@ -666,12 +677,13 @@ ${code}
     }
     after(i) { if (this.off) return; this.market(this.R.D.close[i], x => this.m.process_orders_on_close === true || x.soon === true); const e = this.equity; this.peak = Math.max(this.peak || this.cap, e); this.low = Math.min(this.low || this.cap, e); if (this.peak - e > this.dd) this.dd = this.peak - e; this.ddp = Math.max(this.ddp, 100 * (this.peak - e) / this.peak); this.runup = Math.max(this.runup, e - this.low); this.held = Math.max(this.held, Math.abs(this.pos)); this.heldUp = Math.max(this.heldUp, this.pos); this.heldDn = Math.max(this.heldDn, -this.pos); this.tidy(); }
     tidy() { this.exits = this.exits.filter(e => e.lot ? this.open.some(t => e.lot.has(t) && !t.done.has(e.key)) : this.open.some(e.fits) || this.orders.some(x => x.kind !== 'close' && e.fits(x))); }
+    told(x, dir, qty, price) { if (qty > 1e-12 && !x.mute) this.R.tell('order', `${x.id}|${dir}`, true, '', x.say ?? '', '', { order: { id: x.id, dir, qty, price, note: x.note, say: x.say } }); }
     slip(p, dir) { return p + dir * (this.m.slippage ?? 0) * this.R.tick; }
-    market(p, ok) { const go = this.orders.filter(x => x.market && ok(x)); this.orders = this.orders.filter(x => !go.includes(x)); for (const x of go) { if (x.kind === 'close') { for (const t of this.open.filter(t => x.only === undefined || t.id === x.only)) this.shut(t, x.qty ?? t.qty * (x.pct ?? 100) / 100, this.slip(p, -t.dir), x.id, x.note); } else if (x.kind !== 'entry' || !this.full(x.dir)) this.fill(x, this.slip(p, x.dir)); } }
+    market(p, ok) { const go = this.orders.filter(x => x.market && ok(x)); this.orders = this.orders.filter(x => !go.includes(x)); for (const x of go) { if (x.kind === 'close') { const was = this.pos; for (const t of this.open.filter(t => x.only === undefined || t.id === x.only)) this.shut(t, x.qty ?? t.qty * (x.pct ?? 100) / 100, this.slip(p, -t.dir), x.id, x.note); this.told(x, was > 0 ? -1 : 1, Math.abs(was - this.pos), p); } else if (x.kind !== 'entry' || !this.full(x.dir)) this.fill(x, this.slip(p, x.dir)); } }
     fill(x, p) {
       this.orders = this.orders.filter(q => q !== x); if (x.group !== undefined) { if (x.type === 'strategy.oca.cancel') this.orders = this.orders.filter(q => q.group !== x.group); else if (x.type === 'strategy.oca.reduce') for (const q of this.orders) if (q.group === x.group) q.qty = Math.max(0, q.qty - x.qty); this.orders = this.orders.filter(q => q.kind === 'close' || q.qty > 0); }
-      let qty = x.qty; if (this.open.length && this.open[0].dir !== x.dir) for (const t of this.open.slice()) { if (x.kind === 'entry') this.shut(t, t.qty, p, x.id, x.note); else if (qty > 1e-12) { const q = Math.min(qty, t.qty); this.shut(t, q, p, x.id, x.note); qty -= q; } }
-      if (qty <= 1e-12 || x.kind === 'entry' && this.allow && this.allow !== x.dir) return; const i = this.R.i; this.now = null; this.open.push({ id: x.id, dir: x.dir, qty, all: qty, ep: p, ei: i, et: this.R.D.time[i], fee: this.fee(qty, p), up: 0, dd: 0, note: x.note, done: new Set(), trail: new Map() });
+      const was = this.pos; let qty = x.qty; if (this.open.length && this.open[0].dir !== x.dir) for (const t of this.open.slice()) { if (x.kind === 'entry') this.shut(t, t.qty, p, x.id, x.note); else if (qty > 1e-12) { const q = Math.min(qty, t.qty); this.shut(t, q, p, x.id, x.note); qty -= q; } }
+      if (qty <= 1e-12 || x.kind === 'entry' && this.allow && this.allow !== x.dir) return this.told(x, x.dir, Math.abs(this.pos - was), p); const i = this.R.i; this.now = null; this.open.push({ id: x.id, dir: x.dir, qty, all: qty, ep: p, ei: i, et: this.R.D.time[i], fee: this.fee(qty, p), up: 0, dd: 0, note: x.note, done: new Set(), trail: new Map() }); this.told(x, x.dir, Math.abs(this.pos - was), p);
     }
     shut(t, qty, p, by, why) {
       qty = Math.min(qty, t.qty); if (!(qty > 0)) return; this.now = null; const i = this.R.i, part = qty / t.qty, fee = t.fee * part + this.fee(qty, p), pnl = (p - t.ep) * t.dir * qty - fee; this.cash += pnl; this.closed.push({ id: t.id, dir: t.dir, qty, ep: t.ep, ei: t.ei, et: t.et, xp: p, xi: i, xt: this.R.D.time[i], pnl, fee, by, why, note: t.note, up: t.up * part, dd: t.dd * part }); t.fee -= t.fee * part; t.up -= t.up * part; t.dd -= t.dd * part; t.qty -= qty; if (t.qty < 1e-12) this.open = this.open.filter(x => x !== t);
@@ -685,9 +697,9 @@ ${code}
         const up0 = this.open[0]?.dir > 0, away = this.exits.every(e => e.profit === undefined && e.loss === undefined && e.trail_offset === undefined && cross(e.limit, up0) === null && cross(e.stop, !up0) === null); // จุดออกเดียวกันทุกไม้และราคายังไปไม่ถึง
         if (!away) for (const t of this.open) {
           let held = 0; for (const e of this.exits) {
-            if (!e.fits(t) || t.done.has(e.key) || e.lot && !e.lot.has(t)) continue; const want = e.qty ?? t.all * (e.qty_percent ?? 100) / 100, qty = Math.min(want, t.qty - held); if (qty <= 1e-12) continue; held += qty; const d = t.dir, up = d > 0, first = (...a) => { const v = a.filter(x => x !== undefined && x === x); return v.length ? (up ? Math.min(...v) : Math.max(...v)) : undefined; }, near = (...a) => { const v = a.filter(x => x !== undefined && x === x); return v.length ? (up ? Math.max(...v) : Math.min(...v)) : undefined; }, off = v => v === undefined ? undefined : t.ep + d * v * tick, out = (x, why) => { e.lot ??= new Set(this.open); t.done.add(e.key); this.shut(t, qty, x, e.id, why ?? e.comment); };
-            see(cross(first(e.limit, off(e.profit)), up), x => out(x, e.comment_profit), t); see(cross(near(e.stop, e.loss === undefined ? undefined : off(-e.loss)), !up), x => out(this.slip(x, -d), e.comment_loss), t);
-            if (e.trail_offset !== undefined && (e.trail_price !== undefined || e.trail_points !== undefined)) { const s = t.trail.get(e.key); if (s === undefined) see(cross(first(e.trail_price, off(e.trail_points)), up), x => t.trail.set(e.key, x), t); else see(cross(s - d * e.trail_offset * tick, !up), x => out(this.slip(x, -d), e.comment_trailing), t); }
+            if (!e.fits(t) || t.done.has(e.key) || e.lot && !e.lot.has(t)) continue; const want = e.qty ?? t.all * (e.qty_percent ?? 100) / 100, qty = Math.min(want, t.qty - held); if (qty <= 1e-12) continue; held += qty; const d = t.dir, up = d > 0, first = (...a) => { const v = a.filter(x => x !== undefined && x === x); return v.length ? (up ? Math.min(...v) : Math.max(...v)) : undefined; }, near = (...a) => { const v = a.filter(x => x !== undefined && x === x); return v.length ? (up ? Math.max(...v) : Math.min(...v)) : undefined; }, off = v => v === undefined ? undefined : t.ep + d * v * tick, out = (x, why, say) => { e.lot ??= new Set(this.open); t.done.add(e.key); this.shut(t, qty, x, e.id, why ?? e.comment); this.told({ id: e.id, note: why ?? e.comment, say: say ?? e.alert_message, mute: e.disable_alert === true }, -d, qty, x); };
+            see(cross(first(e.limit, off(e.profit)), up), x => out(x, e.comment_profit, e.alert_profit), t); see(cross(near(e.stop, e.loss === undefined ? undefined : off(-e.loss)), !up), x => out(this.slip(x, -d), e.comment_loss, e.alert_loss), t);
+            if (e.trail_offset !== undefined && (e.trail_price !== undefined || e.trail_points !== undefined)) { const s = t.trail.get(e.key); if (s === undefined) see(cross(first(e.trail_price, off(e.trail_points)), up), x => t.trail.set(e.key, x), t); else see(cross(s - d * e.trail_offset * tick, !up), x => out(this.slip(x, -d), e.comment_trailing, e.alert_trailing), t); }
           }
         }
         const to = best ? best.x : q; if (trails) for (const t of this.open) if (t.trail.size) for (const [k, v] of t.trail) t.trail.set(k, t.dir > 0 ? Math.max(v, to) : Math.min(v, to)); if (!best) return; p = to; best.run(to); for (const [, run] of best.more) run(to);
@@ -700,7 +712,7 @@ ${code}
   function lib(R) {
     const B = {}, N = NaN, num = v => typeof v === 'number' && v === v, nz = (v, r = 0) => isNa(v) ? r : v, sub = (s, k) => s[k] ??= {}, D = R?.D, err = m => { throw new PineError(m); };
     /* พื้นฐาน */
-    B.na = v => isNa(v); B.nz = (v, r) => isNa(v) ? r ?? 0 : v; B.fixnan = (s, v) => isNa(v) ? s.v ?? N : s.v = v; B.iff = (c, a, b) => c ? a : b; B.max_bars_back = B.alertcondition = B.alert = B['log.info'] = B['log.warning'] = B['log.error'] = () => N; B['runtime.error'] = m => err(String(m));
+    B.na = v => isNa(v); B.nz = (v, r) => isNa(v) ? r ?? 0 : v; B.fixnan = (s, v) => isNa(v) ? s.v ?? N : s.v = v; B.iff = (c, a, b) => c ? a : b; B.max_bars_back = B['log.info'] = B['log.warning'] = B['log.error'] = () => N; B['runtime.error'] = m => err(String(m));
     B.cast = (t, v) => t === 'int' ? (isNa(v) ? N : Math.trunc(v)) : t === 'bool' ? !isNa(v) && !!v : t === 'string' ? (isNa(v) ? N : String(v)) : isNa(v) ? N : v;
     B.copyOf = o => Array.isArray(o) ? o.slice() : o instanceof Map ? new Map(o) : isNa(o) ? N : o.$ in (R.things ?? {}) ? R.keep(o.$, { ...o, id: ++R.uid }) : o.$ === 'matrix' ? { ...o, a: o.a.map(r => r.slice()) } : { ...o };
     B.len = n => n % 1 ? Math.trunc(n) : n; B.native = o => { const t = TYPE(o); return !!t && !t.startsWith('u:'); };
@@ -826,7 +838,7 @@ ${code}
     try { R.go(); } catch (x) { if (e.need.size) return { need: [...e.need] }; if (x instanceof RangeError) x = new PineError('เรียกฟังก์ชันซ้อนกันไม่จบ หรือข้อมูลใหญ่เกินไป'); x.line ??= R.line?.(); throw x; }
     return e.need.size ? { need: [...e.need] } : { ...R.result(), n: bars.length, first: bars[0]?.timestamp, ms: Date.now() - t0 };
   }
-  root.PINE_CORE = { compile, run, PineError, tfMs, NOTE: { alert: 'คำสั่ง alert ยังไม่ส่งแจ้งเตือน ส่วนที่วาดบนกราฟแสดงครบ', tile: 'Pine Tiles ยังไม่แสดง ส่วนอื่นของสคริปต์ทำงานปกติ', 'indicator timeframe': 'ช่อง timeframe ใน indicator() ใช้ไม่ได้ จะคิดตาม TF ของกราฟ' }, note: n => root.PINE_CORE.NOTE[n] ?? `${n} ${NEEDS} (ได้ค่าว่าง)` };
+  root.PINE_CORE = { compile, run, PineError, tfMs, NOTE: { alert: 'สคริปต์นี้มี alert กด 🔔 ด้านบนเพื่อเปิดแจ้งเตือน', tile: 'Pine Tiles ยังไม่แสดง ส่วนอื่นของสคริปต์ทำงานปกติ', 'indicator timeframe': 'ช่อง timeframe ใน indicator() ใช้ไม่ได้ จะคิดตาม TF ของกราฟ' }, note: n => root.PINE_CORE.NOTE[n] ?? `${n} ${NEEDS} (ได้ค่าว่าง)` };
 
   /* ---------- 9. ใน Worker: รันแยกจากหน้าเว็บ ไม่มีทางออกเน็ตหรือแตะข้อมูลอื่น ---------- */
   if (typeof WorkerGlobalScope !== 'undefined' && root instanceof WorkerGlobalScope) {

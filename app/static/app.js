@@ -29,11 +29,13 @@ const OFF = 'โปรแกรมปิดอยู่ ดับเบิลค
 const serverNow = () => REPLAY.on ? REPLAY.T : Date.now() + (state.offset ?? 0) * 36e5;
 async function api(path, params = {}) {
   if (path === 'bars' && REPLAY.on) return REPLAY.bars(params); // Replay: ห้ามมีทางไหนดึงแท่งหลังเวลาที่ดูอยู่
-  const epoch = REPLAY.epoch;
+  const epoch = REPLAY.epoch, data = await live(path, params); if (path === 'bars' && epoch !== REPLAY.epoch) throw new Error('เปลี่ยนเวลาแล้ว'); // ราคาสดที่ขอไว้ก่อนเข้า Replay
+  return data;
+}
+async function live(path, params = {}) { // ข้อมูลจริงเสมอแม้อยู่ใน Replay: ใช้กับการแจ้งเตือนเท่านั้น ห้ามเอาไปแสดงบนกราฟ
   const r = await fetch(`/api/${path}?${new URLSearchParams(params)}`).catch(() => { throw new Error(OFF); });
   if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || `HTTP ${r.status}`);
-  const data = await r.json(); if (path === 'bars' && epoch !== REPLAY.epoch) throw new Error('เปลี่ยนเวลาแล้ว'); // ราคาสดที่ขอไว้ก่อนเข้า Replay
-  return data;
+  return r.json();
 }
 
 /* ---------- กราฟ ---------- */
@@ -158,7 +160,7 @@ function connect() {
     const was = feed; feed = m.source; if (was && feed && was !== feed && !SETUP.busy) return location.reload(); // แหล่งราคาถูกเปลี่ยนจากแท็บอื่น หรือเพิ่งต่อกลับมาได้เอง
     if ((m.trouble ?? '') !== (notices.source?.about ?? '')) { showError(m.trouble ? m.trouble + (m.source === 'demo' ? ' · ตอนนี้แสดงราคาจำลองแทน' : '') : '', true, 'source'); if (notices.source) notices.source.about = m.trouble; }
     if (m.latest) SETUP.offer(m.latest);
-    m.quotes.forEach(q => { quotes[q.symbol] = q; });
+    m.quotes.forEach(q => { quotes[q.symbol] = q; }); ALERT.see(m.quotes);
     updateQuotes();
     if (m.offset != null && m.offset !== state.offset) { state.offset = m.offset; applyTz(); save(); }
     $('conn').className = m.error ? '' : 'ok'; $('conn').textContent = m.error || m.late || 'ราคา real-time';
@@ -658,7 +660,7 @@ function openSymbols(add, text = '') { adding = add; $('symTitle').textContent =
 
 /* ---------- ปุ่มและคีย์ลัด ---------- */
 function bind() {
-  bindFib(); bindVp(); REPLAY.init(); SETUP.init(); PINE.init();
+  bindFib(); bindVp(); REPLAY.init(); SETUP.init(); PINE.init(); ALERT.init();
   $('replayBtn').onclick = e => { REPLAY.toggle(); e.currentTarget.blur(); };
   $('tfs').append(...Object.entries(TF).filter(([k]) => !MORE_TF.includes(k)).map(([k, [label]]) => { const b = el('button', { textContent: label, onclick: () => setTf(k) }); b.dataset.tf = k; return b; }));
   $('moreTf').append(el('option', { value: '', textContent: 'อื่นๆ', hidden: true }), ...MORE_TF.map(k => el('option', { value: k, textContent: TF[k][0] })));
