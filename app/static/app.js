@@ -301,25 +301,13 @@ function openForm(title, fields, submit, extra = []) {
 }
 
 /* ---------- เครื่องมือวาด ---------- */
-const TOOLS = [
-  ['cursor', 'เคอร์เซอร์ (Esc)', 'M11 3v16M3 11h16'],
-  ['segment', 'เส้นเทรนด์', 'M5 17 17 5M3 17a2 2 0 1 0 4 0 2 2 0 0 0-4 0M15 5a2 2 0 1 0 4 0 2 2 0 0 0-4 0'],
-  ['rayLine', 'Ray', 'M5 17 20 3M3 17a2 2 0 1 0 4 0 2 2 0 0 0-4 0'],
-  ['straightLine', 'เส้นยาวสองทาง', 'M2 20 20 2'],
-  ['horizontalStraightLine', 'เส้นแนวนอน', 'M2 11h18M9 11a2 2 0 1 0 4 0 2 2 0 0 0-4 0'],
-  ['verticalStraightLine', 'เส้นแนวตั้ง', 'M11 2v18M9 11a2 2 0 1 0 4 0 2 2 0 0 0-4 0'],
-  ['parallelStraightLine', 'Parallel channel', 'M2 14 14 2M8 20 20 8'],
-  ['fibonacciLine', 'Fibonacci retracement', 'M3 4h16M3 9h16M3 13h16M3 18h16'],
-  ['volumeProfile', 'Fixed Range Volume Profile: คลิก แท่งเริ่ม → แท่งจบ', 'M4 2v18M4 4.500h5M4 8h9M4 11.500h14M4 15h10M4 18.500h4'],
-  ['rectangle', 'กล่อง', 'M4 6h14v10H4z'],
-  ['riskReward', 'Long/Short: คลิก จุดเข้า → TP → SL', 'M4 3h14v8H4zM4 11h14v7H4zM8 7h6M8 14.500h6'],
-  ['note', 'ข้อความ', 'M5 6V4h12v2M11 4v14M8 18h6'],
-  ['measure', 'วัดระยะ', 'M3 15 15 3l4 4L7 19zM7 11l2 2M10 8l2 2M13 5l2 2'],
-];
 const ACTIONS = [
   ['magnet', 'แม่เหล็ก: ดูดเข้าราคา OHLC', 'M5 4v7a6 6 0 0 0 12 0V4h-4v7a2 2 0 0 1-4 0V4zM5 7h4M13 7h4'],
+  ['stay', 'วาดต่อเนื่อง: วาดเสร็จแล้วใช้เครื่องมือเดิมต่อ', 'M4 18l1-4L14 5l3 3-9 9zM12 7l3 3M12 19h7'],
   ['lock', 'ล็อกเส้นทั้งหมด', 'M5 10h12v8H5zM8 10V7a3 3 0 0 1 6 0v3'],
   ['hide', 'ซ่อนเส้นทั้งหมด', 'M2 11s3-6 9-6 9 6 9 6-3 6-9 6-9-6-9-6zM9 11a2 2 0 1 0 4 0 2 2 0 0 0-4 0'],
+  ['zoom', 'ซูมช่วงที่ลาก (กดอีกครั้ง = กลับ)', 'M4 9a5 5 0 1 0 10 0 5 5 0 0 0-10 0M13 13l6 6M9 7v4M7 9h4'],
+  ['list', 'รายการเส้นที่วาดไว้', 'M4 6h2M9 6h9M4 11h2M9 11h9M4 16h2M9 16h9'],
   ['trash', 'ลบเส้นทั้งหมดของ symbol นี้', 'M4 6h14M8 6V4h6v2M6 6l1 13h8l1-13'],
 ];
 const drawings = () => state.drawings[state.symbol] ??= [];
@@ -339,7 +327,7 @@ function stepHist(from, to) {
 }
 const undo = () => stepHist('past', 'future'), redo = () => stepHist('future', 'past');
 const FIXED = ['riskReward', 'measure', 'volumeProfile']; // สีมีความหมาย (กำไร/ขาดทุน) จึงไม่ให้เปลี่ยน
-const lineStyle = s => s ? { line: { ...s } } : undefined;
+const lineStyle = s => s ? { line: { ...s, ...DRAW.dash(s.dash) } } : undefined;
 function select(id) {
   selected = id; const d = id && drawings().find(x => x.id === id);
   $('drawBar').hidden = !d || lockDraw; if (!d) return;
@@ -347,13 +335,13 @@ function select(id) {
   const vp = d.name === 'volumeProfile'; $('vpOpts').hidden = !vp; if (vp) markVp(VPROF.of(d.extendData));
   const fib = findFib(id) && fibData(d); $('fibBtn').hidden = $('fibPick').hidden = $('fillBtn').hidden = !fib;
   if (fib) { markSw($('fibPick'), fib.color); $('fillBtn').setAttribute('aria-pressed', fib.fill); }
-  $('drawColor').value = fib ? FIB.color({ color: fib.color }) : d.style?.color ?? '#2962ff'; $('drawSize').value = d.style?.size ?? 2;
+  $('drawColor').value = fib ? FIB.color({ color: fib.color }) : d.style?.color ?? '#2962ff'; $('drawSize').value = d.style?.size ?? 2; DRAW.select(d);
 }
 function restyle() {
   const d = drawings().find(x => x.id === selected); if (!d) return;
   if (findFib(d.id) && $('drawColor').value !== FIB.color({ color: fibData(d).color })) return setFib({ color: $('drawColor').value }); // สีของ Fib เก็บแยกจากเส้นอื่น
-  state.pen = { color: findFib(d.id) ? state.pen.color : $('drawColor').value, size: +$('drawSize').value };
-  edit(() => { d.style = { ...state.pen }; });
+  const pen = { color: findFib(d.id) ? state.pen.color : $('drawColor').value, size: +$('drawSize').value, ...(DRAW.dashNow === 'solid' ? {} : { dash: DRAW.dashNow }) }; DRAW.penKeep(d.name, pen);
+  edit(() => { d.style = { ...pen }; });
   chart.overrideOverlay({ id: d.id, styles: lineStyle(d.style) });
 }
 /* ---------- Fixed Range Volume Profile: ใช้แท่ง TF เล็กสุดที่ครอบทั้งช่วงได้ใน 5000 แท่ง ระหว่างรอใช้แท่งบนกราฟไปก่อน ---------- */
@@ -396,7 +384,7 @@ async function loadVp(id, r) {
   vpCache.set(r.key, e); if (vpCache.size > 60) vpCache.delete(vpCache.keys().next().value);
   const o = state.symbol === symbol && chart.getOverlayById(id); if (o) chart.overrideOverlay({ id, extendData: { ...o.extendData } }); // object ใหม่ = วาดใหม่
 }
-function liveVp() { if (ready && !hideDraw) for (const d of drawings()) { const o = d.name === 'volumeProfile' && chart.getOverlayById(d.id); if (o) { const r = vpRange(o); if (vpCache.get(r.key)?.open) loadVp(d.id, r); } } }
+function liveVp() { if (ready) DRAW.follow(); if (ready && !hideDraw) for (const d of drawings()) { const o = d.name === 'volumeProfile' && chart.getOverlayById(d.id); if (o) { const r = vpRange(o); if (vpCache.get(r.key)?.open) loadVp(d.id, r); } } }
 function markVp(f) {
   const s = $('vpRows'); if (![...s.options].some(o => +o.value === f.rows)) s.append(el('option', { value: f.rows, textContent: `${f.rows} แถว` })); s.value = f.rows;
   $('vpSplit').setAttribute('aria-pressed', f.split); $('vpExt').setAttribute('aria-pressed', f.ext);
@@ -423,7 +411,7 @@ function bindVp() {
 /* ---------- ตั้งระดับและสี Fibonacci ---------- */
 const FIB_PICK = ['', '#2979ff', '#00c853', '#ff9100', '#b14dff', '#00bcd4']; // '' = ดำ/ขาวตามธีม; ไม่มีแดงเพราะสงวนให้ 1.618
 const copy = x => JSON.parse(JSON.stringify(x));
-const fibData = d => FIB.of(d?.extendData), findFib = id => { const d = drawings().find(x => x.id === id); return d?.name === 'fibonacciLine' ? d : null; };
+const fibData = d => FIB.of(d?.extendData), findFib = id => { const d = drawings().find(x => x.id === id); return d && DRAW.isFib(d.name) ? d : null; };
 let fibId = null, fibMain = ''; // เส้นและสีหลักที่กำลังตั้งในหน้าต่าง
 const swatches = pick => FIB_PICK.map(c => { const b = el('button', { type: 'button', className: 'sw', title: c ? 'เปลี่ยนสี Fib ชุดนี้' : 'สีดำ/ขาวตามธีม', ariaLabel: c || 'สีดำ/ขาวตามธีม', onclick: () => pick(c) }); b.dataset.c = c; return b; });
 const markSw = (box, color) => { for (const b of box.querySelectorAll('.sw')) { b.setAttribute('aria-pressed', b.dataset.c === color); b.style.setProperty('--c', b.dataset.c || FIB.color({ color: '' })); } };
@@ -431,7 +419,7 @@ const showFib = (id, data) => chart.overrideOverlay({ id, extendData: data });
 function setFib(patch) { // จากแถบด้านบน: กดครั้งเดียวเปลี่ยนทั้งชุด
   const d = findFib(selected); if (!d || lockDraw) return;
   const data = { ...copy(fibData(d)), ...patch };
-  state.fib = copy(data); edit(() => { d.extendData = data; }); showFib(d.id, data); select(d.id);
+  DRAW.fibKeep(d.name, data); edit(() => { d.extendData = data; }); showFib(d.id, data); select(d.id);
 }
 function fibRow(l) {
   const own = (key, title) => { const i = el('input', { type: 'color', title, ariaLabel: title, oninput: () => { i.dataset.own = 1; } }); if (l[key]) { i.dataset.own = 1; i.value = l[key]; } return i; };
@@ -476,12 +464,12 @@ function bindFib() {
   $('fibSlide').oninput = e => { $('fibTol').value = e.target.value; previewFib(); };
   $('fibAdd').onclick = () => { const r = fibRow({ v: '', on: true }); $('fibRows').append(r); readFib(); r.querySelector('[type=text]').focus(); };
   $('fibAll').oninput = e => { fibMain = e.target.value; previewFib(); };
-  $('fibReset').onclick = () => { fillFib(FIB.make()); $('fibTol').value = TOL; previewFib(); };
+  $('fibReset').onclick = () => { fillFib(DRAW.fibDef(findFib(fibId)?.name)); $('fibTol').value = TOL; previewFib(); };
   $('fibForm').onsubmit = e => {
     const f = readFib(), tol = readTol();
     if (!f) return e.preventDefault();
     if (tol === null) return e.preventDefault();
-    f.levels.sort((a, b) => a.v - b.v); state.fibSlip = tol; state.fib = copy(f); // Fib เส้นต่อไปใช้ชุดนี้
+    f.levels.sort((a, b) => a.v - b.v); state.fibSlip = tol; DRAW.fibKeep(findFib(fibId).name, f); // Fib เส้นต่อไปใช้ชุดนี้
     edit(() => { findFib(fibId).extendData = f; });
   };
   $('fibDlg').onclose = () => { fibTry = null; const d = findFib(fibId); if (d) { showFib(d.id, fibData(d)); if (selected === d.id) select(d.id); } fibId = null; }; // ยกเลิก = คืนของเดิม
@@ -515,12 +503,13 @@ function importPoint(p) {
 function overlayConfig(name, extendData, style) {
   return { name, groupId: 'draw', styles: lineStyle(style), mode: mode(), lock: lockDraw, visible: !hideDraw, extendData,
     onDrawEnd: ({ overlay }) => {
-      activeDraw = null; drawnAt = Date.now(); markTool(); if (REPLAY.on) REPLAY.made.add(overlay.id);
+      const tool = activeDraw?.name ?? name; activeDraw = null; drawnAt = Date.now(); markTool(); if (DRAW.grow(name, overlay, tool)) return false; if (REPLAY.on) REPLAY.made.add(overlay.id);
       edit(() => drawings().push({ id: overlay.id, name, extendData, points: overlay.points.map(exportPoint), style, ...(subPanes().includes(overlay.paneId) ? { pane: overlay.paneId } : {}) }));
-      return false;
+      DRAW.done(name, overlay); return false;
     },
-    onPressedMoveEnd: ({ overlay }) => {
-      const d = drawings().find(x => x.id === overlay.id);
+    onPressedMoveStart: e => { DRAW.dragText('start', e); return false; }, onPressedMoving: e => { DRAW.dragText('move', e); return false; },
+    onPressedMoveEnd: e => {
+      const { overlay } = e, d = drawings().find(x => x.id === overlay.id); if (overlay.name === 'anchoredText') { DRAW.dragText('end', e); return false; }
       if (d) edit(() => {
         const was = d.name === 'volumeProfile' && vpRange(d), old = JSON.stringify(d.points); d.points = overlay.points.map(exportPoint);
         if (!was || was.tf === state.tf || JSON.stringify(d.points) === old) return; // แค่คลิกไม่นับ; ย้ายขอบบน TF อื่น: จากนี้นับช่วงตาม TF นี้ โดยปลายที่ไม่ได้ขยับอยู่เวลาเดิม
@@ -530,7 +519,7 @@ function overlayConfig(name, extendData, style) {
       return false;
     },
     // library ไม่ยิง onSelected ถ้าเส้น id เดิมถูกสร้างใหม่ (undo, สลับ timeframe) จึงต้องฟัง onClick ด้วย
-    onClick: ({ overlay }) => { overlayAt = Date.now(); select(overlay.id); return false; },
+    onClick: ({ overlay }) => { overlayAt = Date.now(); if (DRAW.erasing && !lockDraw) setTimeout(() => { if (DRAW.find(overlay.id)) deleteDrawing(overlay.id); }); else select(overlay.id); return false; },
     onSelected: ({ overlay }) => { select(overlay.id); return false; },
     onDeselected: ({ overlay }) => { if (selected === overlay.id) select(null); return false; },
     onRightClick: ({ overlay }) => { if (!lockDraw) deleteDrawing(overlay.id); return true; },
@@ -540,12 +529,12 @@ function deleteDrawing(id) { chart.removeOverlay(id); edit(() => { state.drawing
 function clearOverlays() { chart.removeOverlay({ groupId: 'draw' }); select(null); }
 function syncDrawings() {
   const list = chart.getDataList();
-  if (!ready || !list.length) return;
+  if (!ready || !list.length) return; DRAW.follow();
   for (const d of drawings()) {
     if (chart.getOverlayById(d.id) || d.pane && !subPanes().includes(d.pane)) continue;
     if (REPLAY.on && !REPLAY.made.has(d.id) && (!needsTime(d) || d.points.some(p => p.timestamp >= REPLAY.T))) continue; // เส้นที่วาดช่วงหลังจากนี้ หรือเส้นราคาที่ไม่รู้ว่าวาดจากช่วงไหน = อาจบอกอนาคต
     if (needsTime(d) && d.points.some(p => p.timestamp < list[0].timestamp)) continue; // รอให้เลื่อนไปโหลดช่วงนั้นก่อน
-    chart.createOverlay({ ...overlayConfig(d.name, d.extendData, d.style), id: d.id, points: d.points.map(importPoint) }, d.pane);
+    chart.createOverlay({ ...overlayConfig(d.name, d.extendData, d.style), ...DRAW.flags(d), id: d.id, points: d.points.map(importPoint) }, d.pane);
   }
 }
 // เปิดไว้หลายแท็บ: รับเส้นที่แท็บอื่นเพิ่งวาดมาด้วย ไม่งั้นแท็บที่บันทึกทีหลังจะทับของอีกแท็บ
@@ -561,38 +550,35 @@ function adopt() {
 }
 addEventListener('storage', e => { if (e.key === KEY) adopt(); });
 document.addEventListener('visibilitychange', () => { if (!document.hidden) adopt(); });
-function markTool() { document.querySelectorAll('#tools [data-tool]').forEach(b => b.classList.toggle('on', b.dataset.tool === (activeDraw?.name ?? 'cursor'))); }
-function cancelDraw() { if (activeDraw) { const { id } = activeDraw; activeDraw = null; chart.removeOverlay(id); } markTool(); }
+const markTool = () => DRAW.show();
+function cancelDraw() { DRAW.stop(); if (activeDraw) { const { id } = activeDraw; activeDraw = null; chart.removeOverlay(id); } markTool(); }
 function startDraw(name) {
   cancelDraw();
   if (name === 'cursor' || !ready) return;
-  const go = extend => {
+  const go = (extend, as = name) => { // as = ตัววาดจริง ถ้าไม่ตรงกับชื่อปุ่ม
     if (hideDraw) toggle('hide');
-    const id = chart.createOverlay({ ...overlayConfig(name, extend, FIXED.includes(name) ? undefined : { ...state.pen }), id: 'd' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), lock: false });
+    const id = chart.createOverlay({ ...overlayConfig(as, extend, FIXED.includes(name) ? undefined : DRAW.penOf(name)), id: 'd' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), lock: false });
     activeDraw = { id, name }; markTool();
   };
-  if (name === 'note') openForm('ข้อความ', [['ข้อความ', '']], ([t]) => { if (!t) return 'พิมพ์ข้อความก่อน'; go(t); });
-  else go(name === 'fibonacciLine' ? copy(FIB.of(state.fib)) : name === 'volumeProfile' ? { ...VPROF.of(state.vp), tf: state.tf } : undefined);
+  if (DRAW.begin(name, go)) return;
+  const own = DRAW.dataOf(name); go(name === 'volumeProfile' ? { ...VPROF.of(state.vp), tf: state.tf } : Object.keys(own).length ? own : undefined);
 }
 function toggle(a) {
   if (a === 'trash') { if (drawings().length && confirm(`ลบเส้นทั้งหมดของ ${state.symbol}?`)) { cancelDraw(); clearOverlays(); edit(() => { state.drawings[state.symbol] = []; }); } return; }
+  if (a === 'list') return DRAW.openList();
+  if (a === 'zoom') return ready && DRAW.zoom();
+  if (a === 'stay') { state.stay = !state.stay; save(); return markActions(); }
   if (a === 'magnet') { state.magnet = !state.magnet; save(); }
   if (a === 'lock') lockDraw = !lockDraw;
   if (a === 'hide') hideDraw = !hideDraw;
   MARK.draw();
   chart.overrideOverlay({ groupId: 'draw', lock: lockDraw, visible: !hideDraw, mode: mode() });
-  select(selected); markActions();
+  DRAW.flagAll(); select(selected); markActions();
 }
-const markActions = () => { const on = { magnet: state.magnet, lock: lockDraw, hide: hideDraw }; document.querySelectorAll('#tools [data-act]').forEach(b => b.classList.toggle('on', !!on[b.dataset.act])); };
+const markActions = () => { const on = { magnet: state.magnet, lock: lockDraw, hide: hideDraw, stay: state.stay, zoom: DRAW.zoomed }; document.querySelectorAll('#tools [data-act]').forEach(b => b.classList.toggle('on', !!on[b.dataset.act])); };
 function buildTools() {
-  const make = attr => ([id, title, path]) => {
-    const b = el('button', { title, ariaLabel: title }); b.dataset[attr] = id;
-    b.innerHTML = `<svg viewBox="0 0 22 22"><path d="${path}"/></svg>`;
-    b.onclick = () => attr === 'tool' ? startDraw(id) : toggle(id);
-    return b;
-  };
-  $('tools').append(...TOOLS.map(make('tool')), el('hr'), ...ACTIONS.map(make('act')));
-  markTool(); markActions();
+  DRAW.build(ACTIONS.map(([id, title, path]) => { const b = el('button', { title, ariaLabel: title, innerHTML: `<svg viewBox="0 0 22 22"><path d="${path}"/></svg>`, onclick: () => toggle(id) }); b.dataset.act = id; return b; }));
+  markActions();
 }
 
 /* ---------- watchlist ---------- */
@@ -717,6 +703,7 @@ function bind() {
   $('chart').addEventListener('dblclick', e => { // บนแกนราคา ดับเบิลคลิกเป็นของ library (คืนสเกล)
     if (selected && Date.now() - overlayAt < 600 && findFib(selected)) return openFib(selected);
     if (selected && Date.now() - overlayAt < 600 && findVp(selected)) return openVp(selected);
+    if (selected && Date.now() - overlayAt < 600 && DRAW.find(selected)) return DRAW.setup(selected);
     const id = paneAt(yOf(e)); if (activeDraw || !id || Date.now() - drawnAt < 600) return; // เพิ่งวาดเสร็จด้วยคลิกเร็ว ไม่ใช่ดับเบิลคลิก
     if (e.clientX - $('chart').getBoundingClientRect().left < chart.getSize(id, 'main').width) toggleMax(id);
   });
@@ -731,6 +718,7 @@ function bind() {
   document.addEventListener('keydown', e => {
     if (document.querySelector('dialog[open]') || /INPUT|SELECT|TEXTAREA/.test(e.target.tagName)) return;
     if (!e.ctrlKey && !e.altKey && !e.metaKey && ANY.emit('key', e)) return e.preventDefault();
+    if (ready && DRAW.key(e)) return e.preventDefault();
     if ((e.ctrlKey || e.metaKey) && (e.code === 'KeyZ' || e.code === 'KeyY')) { e.preventDefault(); return e.code === 'KeyY' || e.shiftKey ? redo() : undo(); }
     if (e.key === 'Escape') { if (paneDrag) endPaneDrag(false); else if (activeDraw) cancelDraw(); else restorePanes(); }
     else if ((e.key === 'Delete' || e.key === 'Backspace') && selected && !lockDraw) deleteDrawing(selected);
@@ -749,4 +737,4 @@ async function start() {
   if (!info(state.symbol)) state.symbol = (symbols.find(s => /^(XAUUSD|GOLD)/i.test(s.name)) ?? shown[0] ?? symbols[0]).name;
   load(); connect();
 }
-initChart(); buildTools(); bind(); ANY.emit('start'); start();
+initChart(); DRAW.rebuild = buildTools; DRAW.initBar(); buildTools(); bind(); ANY.emit('start'); start();

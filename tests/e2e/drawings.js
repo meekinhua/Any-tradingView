@@ -5,7 +5,7 @@ await p.click('[data-tool=riskReward]');await click(.6,.3);await click(.75,.18);
 await p.click('[data-tool=rectangle]');await click(.3,.2);await click(.4,.3);
 await p.click('[data-tool=measure]');await click(.45,.4);await click(.55,.25);
 await p.click('[data-tool=fibonacciLine]');await click(.05,.4);await click(.1,.2);
-await p.click('[data-tool=note]');await p.fill('#setBody input','ทดสอบ');await p.click('#setDlg .primary');await click(.15,.1);
+await p.click('[data-tool=note]');await p.fill('#setBody :is(input,textarea)','ทดสอบ');await p.click('#setDlg .primary');await click(.15,.1);
 const D='JSON.stringify(drawings())';const d=await ev(D);log('count (7)',await ev('drawings().length'),d.slice(0,330));
 await p.screenshot({path:S+'1.png'});
 const px="(()=>{const o=chart.getOverlayById(drawings()[0].id);return JSON.stringify(chart.convertToPixel(o.points,{paneId:'candle_pane'}))})()";const a=await ev(px);
