@@ -129,9 +129,9 @@ jobs:
           name: mac
       - *try
 
-  # ลองบน Mac แล้วพัง = ไม่ปล่อย
+  # Windows ผ่าน = ปล่อยเลย ไม่รอคิวเครื่อง Mac  ระหว่างนั้นคนใช้ Mac ได้ไฟล์ติดตั้งของรุ่นก่อน แล้วโปรแกรมอัปเดตเป็นรุ่นนี้เองผ่าน app.zip
   release:
-    needs: [version, windows, mac, mac-try]
+    needs: [version, windows]
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     concurrency: release
@@ -142,15 +142,34 @@ jobs:
       - uses: actions/download-artifact@v8
         with:
           path: files
-          pattern: "{windows,mac}"
-          merge-multiple: true
+          name: windows
       - env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.version.outputs.tag }}
         run: |
-          ls -l files
           if gh release view "$TAG" >/dev/null 2>&1; then echo "$TAG มีแล้ว"; exit 0; fi
+          if gh release view >/dev/null 2>&1; then gh release download --dir files --pattern "AnyTradingView-Mac-*" --pattern install-mac.sh; fi
+          ls -l files
           gh release create "$TAG" files/* --target "$GITHUB_SHA" --title "Any TradingView $TAG" --notes-file docs/WHATSNEW.txt
+
+  # ลองบน Mac จริงผ่านแล้วค่อยเอาไฟล์ Mac ของรุ่นนี้ไปแทน
+  release-mac:
+    needs: [version, release, mac-try]
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    concurrency: release
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          path: files
+          name: mac
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.version.outputs.tag }}
+        run: gh release upload "$TAG" files/* --clobber
 
   web:
     needs: test
