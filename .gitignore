@@ -1,0 +1,11 @@
+dist/
+app.new/
+app.old/
+data/
+python/
+.venv/
+__pycache__/
+.pytest_cache/
+node_modules/
+tests/e2e/out/
+.any-tradingview-libs

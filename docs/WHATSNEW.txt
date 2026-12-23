@@ -1,0 +1,1 @@
+รุ่นแรก: กราฟ real-time, MeekinhuaStockMandayStoRSI, ต่อ Exness ผ่าน MT5, รุ่นเว็บกดลิงก์ใช้ได้เลย, พอร์ตจำลอง, Replay

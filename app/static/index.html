@@ -1,0 +1,87 @@
+<!DOCTYPE html>
+<html lang="th" data-theme="dark">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Any TradingView</title><link rel="icon" href="data:,"><link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <button id="symbolBtn" class="strong" title="ค้นหา symbol (พิมพ์ได้เลย)"></button><i></i>
+  <nav id="tfs" aria-label="Timeframe"></nav><select id="moreTf" aria-label="Timeframe อื่น" title="Timeframe อื่น"></select><i></i>
+  <select id="chartType" aria-label="ชนิดกราฟ">
+    <option value="candle_solid">แท่งเทียน</option><option value="candle_up_stroke">แท่งเทียนกลวง</option>
+    <option value="ohlc">แท่ง OHLC</option><option value="area">พื้นที่</option>
+  </select><i></i>
+  <button id="indBtn">ƒx Indicators</button><i></i>
+  <button id="replayBtn" title="ย้อนเวลาแล้วเดินทีละแท่ง ไม่เห็นอนาคต">⏮ Replay</button><button id="markBtn" title="จิ้มบนกราฟว่าจะเข้าและออกตรงไหน เก็บไว้ทบทวน ไม่ใช่การส่งออเดอร์ (กด = จะซื้อ, - จะขาย)">จุดของผม</button><i></i>
+  <button id="undoBtn" title="เลิกทำเส้นที่วาด (Ctrl+Z)" aria-label="เลิกทำ">↶</button>
+  <button id="redoBtn" title="ทำซ้ำ (Ctrl+Y)" aria-label="ทำซ้ำ">↷</button>
+  <span class="grow"></span>
+  <button id="srcBtn" title="เลือกว่าจะใช้ราคาจากไหน">แหล่งราคา</button>
+  <button id="helpBtn" title="วิธีใช้">วิธีใช้</button>
+  <button id="themeBtn" title="สลับธีมมืด/สว่าง">ธีม</button>
+  <button id="shotBtn" title="บันทึกภาพกราฟ">ภาพ</button>
+  <button id="fullBtn" title="เต็มจอ">⛶</button>
+  <button id="sideBtn" title="ซ่อน/แสดง watchlist">☰</button>
+</header>
+<div id="demoBar" hidden>ราคาจำลอง: ของปลอมไว้ลองเล่น ห้ามใช้ตัดสินใจเทรด <button id="demoFix">ใช้ราคาจริง</button></div>
+<div id="errorBar" role="alert" hidden></div>
+<div id="replayBar" role="toolbar" aria-label="Replay" hidden></div>
+<div id="markBar" role="group" aria-label="จิ้มจุดเข้าออกของผม" hidden></div>
+<main>
+  <aside id="tools" aria-label="เครื่องมือวาด"></aside>
+  <section id="stage"><div id="chart"></div><div id="lines"></div><div id="countdown" hidden></div>
+    <div id="tradeBar" role="group" aria-label="ซื้อขาย"><button id="sellBtn" title="ขายที่ราคา Bid"><small>ขาย</small><b>–</b></button>
+      <div id="lotBox"><span id="barMode"></span><input id="lot" inputmode="decimal" autocomplete="off" title="จำนวน lot" aria-label="จำนวน lot"><span id="spread" title="ส่วนต่างราคาซื้อ-ขาย"></span></div>
+      <button id="buyBtn" title="ซื้อที่ราคา Ask"><small>ซื้อ</small><b>–</b></button></div>
+    <div id="ticket" role="dialog" aria-label="สั่งซื้อขาย" hidden>
+      <div class="tHead"><b id="tName"></b><span id="tMode"></span><span class="grow"></span><button id="tClose" title="ปิด (Esc)">✕</button></div>
+      <div class="seg" id="tSide"><button value="sell">ขาย</button><button value="buy">ซื้อ</button></div>
+      <div class="seg" id="tType"><button value="now">Market</button><button value="wait">รอราคา</button></div>
+      <div class="tRow" id="tPriceRow"><label for="tPrice">ราคาที่รอ</label><input id="tPrice" inputmode="decimal" autocomplete="off"></div>
+      <div class="tRow"><label for="tLot">Lot</label><button data-lot="-1" aria-label="ลด lot">−</button><input id="tLot" inputmode="decimal" autocomplete="off"><button data-lot="1" aria-label="เพิ่ม lot">＋</button></div>
+      <div class="tRow"><label><input type="checkbox" id="tSlOn"> SL</label><input id="tSl" inputmode="decimal" autocomplete="off" aria-label="ราคา SL"><span id="tSlSum" class="down"></span></div>
+      <div class="tRow"><label><input type="checkbox" id="tTpOn"> TP</label><input id="tTp" inputmode="decimal" autocomplete="off" aria-label="ราคา TP"><span id="tTpSum" class="up"></span></div>
+      <div class="tRow"><label for="tPct">เสี่ยง %</label><input id="tPct" inputmode="decimal" autocomplete="off"><button id="tCalc" title="หา lot ที่โดน SL แล้วเสียไม่เกิน % นี้ของพอร์ต">คิด lot ให้</button></div>
+      <div id="tRisk"></div><div id="tErr" class="err" role="alert"></div><button id="tGo"></button></div>
+    <div id="toast" role="status" hidden></div>
+    <div id="drawBar" role="toolbar" aria-label="แก้เส้นที่เลือก" hidden><span id="fibPick" role="group" aria-label="สีของ Fib ชุดนี้" hidden></span><input id="drawColor" type="color" title="สี" aria-label="สี">
+      <select id="drawSize" title="ความหนา" aria-label="ความหนา"><option value="1">1px</option><option value="2">2px</option><option value="3">3px</option><option value="4">4px</option></select>
+      <button id="fillBtn" title="เปิดปิดสีพื้นระหว่างเส้น" hidden>พื้น</button><button id="fibBtn" title="ตั้งระดับและสี (หรือดับเบิลคลิกที่เส้น)" hidden>⚙ ระดับ/สี</button>
+      <span id="vpOpts" role="group" aria-label="ตั้งค่า Volume Profile" hidden><select id="vpRows" title="จำนวนแถว: มาก = ละเอียด" aria-label="จำนวนแถว"><option value="24">24 แถว</option><option value="50">50 แถว</option><option value="100">100 แถว</option><option value="200">200 แถว</option></select><button id="vpSplit" title="แยกสีวอลุ่มของแท่งขึ้นและแท่งลง">แยกขึ้น/ลง</button><button id="vpExt" title="ยืดเส้น POC, VAH, VAL ไปทางขวาจนสุดกราฟ">ยืดเส้น</button><button id="vpSet" title="ตั้งค่า (หรือดับเบิลคลิกที่แท่งวอลุ่ม)">⚙</button></span>
+      <button id="drawDel" title="ลบ (Delete)">ลบ</button></div><div id="paneBar" hidden><button id="gripBtn" title="ลากเพื่อย้ายช่อง" aria-label="ลากเพื่อย้ายช่อง">⠿</button><button id="upBtn" title="ย้ายช่องขึ้น" aria-label="ย้ายช่องขึ้น">▲</button><button id="downBtn" title="ย้ายช่องลง" aria-label="ย้ายช่องลง">▼</button><button id="maxBtn">⛶</button></div>
+    <div id="dragPane" hidden></div><div id="dropLine" hidden></div><button id="liveBtn" title="ไปแท่งล่าสุด">»</button></section>
+  <aside id="side">
+    <div class="sideHead"><b>Watchlist</b><button id="addBtn" title="เพิ่ม symbol">＋</button></div>
+    <div id="watch"></div>
+    <div id="detail"></div>
+  </aside>
+</main>
+<section id="dock" aria-label="พอร์ต"><div id="dockGrip" title="ลากปรับความสูง" hidden></div>
+  <div id="dockBar"><button id="dockBtn" title="เปิดปิดรายงานพอร์ต (กด 9)"></button><div class="seg" id="modePick" role="group" aria-label="ส่งออเดอร์ไปที่"><button value="paper" title="ใช้ราคาจริง แต่ไม่ส่งออเดอร์ออกไปไหน">พอร์ตจำลอง</button><button value="mt5" title="ส่งเข้า MT5 จริง เฉพาะบัญชีเดโม">MT5 เดโม</button></div>
+    <div id="sums"></div><span id="dockWhy" role="status"></span></div>
+  <div id="dockTabs" hidden><div id="tabs" role="tablist"><button role="tab" value="pos"></button><button role="tab" value="ord"></button><button role="tab" value="hist"></button><button role="tab" value="report"></button></div><select id="spanPick" aria-label="ช่วงเวลา"></select><span class="grow"></span><button id="resetBtn">เริ่มพอร์ตใหม่</button></div>
+  <div id="dockBody" hidden></div></section>
+<footer><span id="conn"></span><span class="grow"></span><span id="clock"></span>
+  <select id="tz" aria-label="เขตเวลา"><option value="th">เวลาไทย</option><option value="utc">UTC</option><option value="server">เวลาเซิร์ฟเวอร์ (เหมือน MT5)</option></select></footer>
+<dialog id="symDlg"><div class="dlgHead"><b id="symTitle"></b><button data-close>✕</button></div>
+  <input id="symInput" placeholder="ค้นหา เช่น XAUUSD" autocomplete="off" spellcheck="false"><div id="symList" class="list"></div></dialog>
+<dialog id="indDlg"><div class="dlgHead"><b>Indicators</b><button data-close>✕</button></div>
+  <input id="indInput" placeholder="ค้นหา indicator" autocomplete="off"><div id="indList" class="list"></div></dialog>
+<dialog id="setDlg"><form method="dialog" id="setForm"><div class="dlgHead"><b id="setTitle"></b></div>
+  <div id="setBody"></div><div id="setErr" class="err"></div>
+  <div class="dlgFoot"><button type="button" data-close>ยกเลิก</button><button class="primary" type="submit">ตกลง</button></div></form></dialog>
+<dialog id="fibDlg"><form method="dialog" id="fibForm" novalidate><div class="dlgHead"><b>Fibonacci</b><button type="button" data-close>✕</button></div>
+  <div id="fibMain"><span class="grow"></span><label>สีหลัก <input type="color" id="fibAll"></label></div>
+  <div id="fibOpt"><label><input type="checkbox" id="fibFill"> ระบายพื้น</label><label>ความเข้ม <input type="range" id="fibAlpha" min="0.2" max="3" step="0.1"></label></div>
+  <div id="fibSlip" title="เส้นของ Fib คนละชุดเหลื่อมกันได้ไม่เกินกี่ % ของสวิงที่ลาก (นับจากชุดที่สั้นกว่า) จึงยังถือว่าทับกัน; 0 = ไม่ไฮไลต์"><label for="fibSlide">Cluster เหลื่อมได้</label><input type="range" id="fibSlide" min="0" max="20" step="0.5"><input type="text" inputmode="decimal" id="fibTol" aria-label="เหลื่อมได้กี่ %" autocomplete="off">%<span id="fibHits" role="status"></span></div>
+  <div class="fibHead"><span>ระดับ</span><span>เส้น</span><span>พื้น</span></div>
+  <div id="fibRows"></div>
+  <div id="fibTools"><button type="button" id="fibAdd">＋ เพิ่มระดับ</button><button type="button" id="fibReset">คืนค่าเริ่มต้น</button></div>
+  <div id="fibErr" class="err" role="alert"></div>
+  <div class="dlgFoot"><button type="button" data-close>ยกเลิก</button><button class="primary" type="submit">ตกลง</button></div></form></dialog>
+<dialog id="srcDlg"><div class="dlgHead"><b id="srcTitle">ใช้ราคาจากไหนดี</b><button data-close aria-label="ปิด">✕</button></div>
+  <div id="srcBody"></div></dialog>
+<dialog id="helpDlg"><div class="dlgHead"><b>วิธีใช้</b><button data-close aria-label="ปิด">✕</button></div><div id="helpBody"></div></dialog>
+<script src="vendor/klinecharts.min.js"></script><script src="indicators.js"></script><script src="custom/list.js"></script><script src="setup.js"></script><script src="replay.js"></script><script src="mark.js"></script><script src="app.js"></script><script src="trade.js"></script>
+</body></html>

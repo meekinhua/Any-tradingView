@@ -1,0 +1,147 @@
+# push ขึ้น main: เทส -> อัปเดตรุ่นเว็บ -> ถ้าเลขใน app/VERSION เป็นเลขใหม่ สร้างไฟล์ติดตั้งและปล่อยรุ่น
+name: build
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: build-${{ github.ref }}
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - run: python -m pip install -q -r app/requirements.txt pytest httpx
+      - run: python -X utf8 -m pytest -q tests
+
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      new: ${{ steps.v.outputs.new }}
+      tag: ${{ steps.v.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v7
+      - id: v
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="v$(tr -d '[:space:]' < app/VERSION)"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          if gh release view "$tag" >/dev/null 2>&1; then echo "new=false"; else echo "new=true"; fi >> "$GITHUB_OUTPUT"
+
+  windows:
+    needs: [test, version]
+    if: needs.version.outputs.new == 'true'
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - run: python -X utf8 tools/build_release.py windows app
+      - name: ลองติดตั้งด้วยไฟล์ที่ผู้ใช้จะได้
+        shell: pwsh
+        run: |
+          $env:ATV_DIR = "$env:RUNNER_TEMP\ลอง ติดตั้ง"
+          $env:ATV_DESKTOP = $env:RUNNER_TEMP
+          $env:ATV_NOSTART = "1"
+          $env:ATV_URL = "file:///" + (Resolve-Path dist/AnyTradingView-Windows.zip).Path.Replace("\", "/")
+          cmd /c AnyTradingView-Setup-Windows.bat
+          if ($LASTEXITCODE) { exit 1 }
+          if (-not (Test-Path "$env:RUNNER_TEMP\Any TradingView.lnk")) { throw "ไม่มีไอคอน" }
+          & "$env:ATV_DIR\python\python.exe" -X utf8 "$env:ATV_DIR\app\boot.py" --no-update --selftest
+          exit $LASTEXITCODE
+      - run: Copy-Item AnyTradingView-Setup-Windows.bat dist/
+        shell: pwsh
+      - uses: actions/upload-artifact@v7
+        with:
+          name: windows
+          path: |
+            dist/*.zip
+            dist/*.bat
+          if-no-files-found: error
+
+  mac:
+    needs: [test, version]
+    if: needs.version.outputs.new == 'true'
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - run: python -X utf8 tools/build_release.py mac-arm64 mac-x64
+      - name: ลองติดตั้งด้วยไฟล์ที่ผู้ใช้จะได้ (Apple silicon)
+        run: |
+          export ATV_DIR="$RUNNER_TEMP/ลอง ติดตั้ง" ATV_DESKTOP="$RUNNER_TEMP" ATV_NOSTART=1 ATV_URL="file://$PWD/dist/AnyTradingView-Mac-arm64.tar.gz"
+          bash install-mac.sh
+          test -x "$RUNNER_TEMP/Any TradingView.command"
+          "$ATV_DIR/python/bin/python3" -X utf8 "$ATV_DIR/app/boot.py" --no-update --selftest
+      - name: ลองรุ่น Intel ผ่าน Rosetta
+        run: |
+          softwareupdate --install-rosetta --agree-to-license >/dev/null 2>&1 || true
+          if arch -x86_64 /usr/bin/true 2>/dev/null; then
+            arch -x86_64 dist/build/mac-x64/AnyTradingView/python/bin/python3 -X utf8 dist/build/mac-x64/AnyTradingView/app/boot.py --no-update --selftest
+          else
+            echo "::warning::เครื่องนี้ไม่มี Rosetta รุ่น Intel ยังไม่ได้ลองเปิด"
+          fi
+      - run: cp install-mac.sh dist/
+      - uses: actions/upload-artifact@v7
+        with:
+          name: mac
+          path: |
+            dist/*.tar.gz
+            dist/install-mac.sh
+          if-no-files-found: error
+
+  release:
+    needs: [version, windows, mac]
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          path: files
+          merge-multiple: true
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.version.outputs.tag }}
+        run: |
+          ls -l files
+          gh release create "$TAG" files/* --target "$GITHUB_SHA" --title "Any TradingView $TAG" --notes-file docs/WHATSNEW.txt
+
+  web:
+    needs: test
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.d.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v7
+      - run: python3 tools/build_web.py dist/web
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: dist/web
+      - id: d
+        uses: actions/deploy-pages@v5
