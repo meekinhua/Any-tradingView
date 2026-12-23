@@ -4,7 +4,7 @@ const TF = { M1: ['1m', 6e4], M2: ['2m', 12e4], M3: ['3m', 18e4], M5: ['5m', 3e5
   H1: ['1h', 36e5], H2: ['2h', 72e5], H4: ['4h', 144e5], H6: ['6h', 216e5], H8: ['8h', 288e5], H12: ['12h', 432e5], D1: ['D', 864e5], W1: ['W', 6048e5], MN1: ['M', 2592e6] };
 const MORE_TF = ['M2', 'M3', 'M10', 'H2', 'H6', 'H8', 'H12'];
 const KEY = 'any-tradingview';
-const state = { symbol: '', tf: 'H1', type: 'candle_solid', theme: 'dark', side: true, watch: [], magnet: false, tz: 'th', offset: null, pen: { color: '#2962ff', size: 2 },
+const state = { symbol: '', tf: 'H1', type: 'candle_solid', theme: 'light', side: true, watch: [], magnet: false, tz: 'th', offset: null, pen: { color: '#2962ff', size: 2 },
   inds: [{ name: 'MEEKSTORSI', params: [9, 3, 3, 80, 20, 14, 70, 30] }], drawings: {} };
 try { Object.assign(state, JSON.parse(localStorage.getItem(KEY) || '{}')); } catch { /* ค่าที่บันทึกไว้เสีย ใช้ค่าเริ่มต้น */ }
 const save = () => {
@@ -44,7 +44,7 @@ function applyStyle() {
       bar: { upColor: up, downColor: down, noChangeColor: '#888', upBorderColor: up, downBorderColor: down, upWickColor: up, downWickColor: down },
       area: { lineColor: '#2962ff', lineSize: 2, value: 'close', backgroundColor: [{ offset: 0, color: 'rgba(41,98,255,.03)' }, { offset: 1, color: 'rgba(41,98,255,.28)' }] },
       priceMark: { high: { color: text }, low: { color: text }, last: { upColor: up, downColor: down } },
-      tooltip: { offsetTop: 60, text: { color: text }, custom: ({ current: k }) => {
+      tooltip: { offsetTop: state.trade?.bar ? 60 : 8, text: { color: text }, custom: ({ current: k }) => {
         const color = k.close >= k.open ? up : down, val = v => ({ text: fmt(v, state.symbol), color });
         return [{ title: `${state.symbol} · ${TF[state.tf][0]}`, value: '' }, { title: 'O ', value: val(k.open) }, { title: 'H ', value: val(k.high) }, { title: 'L ', value: val(k.low) }, { title: 'C ', value: val(k.close) },
           { title: 'Vol ', value: { text: k.volume.toLocaleString('en-US'), color } }];
@@ -79,7 +79,7 @@ function initChart() {
   const live = () => { const r = chart.getVisibleRange(); $('liveBtn').style.display = r.realTo < chart.getDataList().length ? 'block' : 'none'; };
   chart.subscribeAction('onVisibleRangeChange', live);
   setInterval(tickClock, 250); setInterval(liveVp, 5000);
-  new ResizeObserver(() => { chart.resize(); if (maxed) { layoutMax(); placeMax(); } }).observe($('stage'));
+  new ResizeObserver(() => { chart.resize(); if (maxed) layoutMax(); if (maxed || finger) placeMax(); }).observe($('stage'));
 }
 /* ---------- เวลา: timestamp ทุกแท่งเป็นเวลาเซิร์ฟเวอร์ แปลงเฉพาะตอนแสดง ---------- */
 const tzShift = () => state.offset == null || state.tz === 'server' ? 0 : Math.round((state.tz === 'th' ? 7 : 0) - state.offset);
@@ -174,6 +174,8 @@ function lineFigures(ind) {
 }
 const OWN = Object.fromEntries(['EMA', 'SMA', 'BB', 'VWAP', 'SUPERTREND', 'RSI_W', 'MACD_S', 'STOCH', 'MEEKSTORSI', 'ATR', ...INDICATORS.filter(d => d.own).map(d => d.name)].map(n => [n, 1]));
 function indColors(ind) {
+  const { options, view } = def(ind.name);
+  if (options) return { extendData: { ...ind.colors, ...ind.opts }, ...view?.(ind.opts) };
   if (!ind.colors) return {};
   if (ind.name in OWN) return { extendData: { ...ind.colors } };
   const base = chart.getStyles().indicator.lines, list = Object.values(ind.colors);
@@ -187,10 +189,12 @@ function addInd(name) {
   const ind = { name }; mountInd(ind);
   const made = chart.getIndicatorByPaneId(ind.pane, name);
   ind.params = [...(made?.calcParams ?? [])];
-  state.inds.push(ind); save();
+  state.inds.push(ind); save(); if (finger) setTimeout(placeMax);
 }
 /* ---------- ขยาย pane เดียวให้เต็มกราฟ (ปุ่มมุมขวาบนของ pane, ดับเบิลคลิก, Esc = คืน) ---------- */
 let maxed = null; // { id, heights } ความสูงเดิมไว้คืน
+let finger = matchMedia('(pointer:coarse)').matches, tapped = null; // จอสัมผัสไม่มีเมาส์ให้ชี้: แถบปุ่มอยู่ที่ช่องที่แตะล่าสุดตลอด (เริ่มที่ indicator ช่องแรก)
+const restPane = () => finger ? (tapped === 'candle_pane' || subPanes().includes(tapped) ? tapped : subPanes()[0]) : undefined;
 const subPanes = () => state.inds.filter(i => i.pane !== 'candle_pane').map(i => i.pane);
 const paneAt = y => ['candle_pane', ...subPanes()].find(id => { const s = chart.getSize(id); return s && y >= s.top && y < s.top + s.height; });
 function layoutMax() {
@@ -213,13 +217,13 @@ function toggleMax(id) {
   maxed = { id, heights: Object.fromEntries(subPanes().map(p => [p, chart.getSize(p).height])) };
   layoutMax(); placeMax(id);
 }
-function placeMax(id = maxed?.id) {
+function placeMax(id = maxed?.id ?? restPane()) {
   const bar = $('paneBar'), b = $('maxBtn'), s = id && chart.getSize(id), panes = subPanes(), at = panes.indexOf(id);
   bar.hidden = !s || !panes.length; if (bar.hidden) return;
   for (const k of ['gripBtn', 'upBtn', 'downBtn']) $(k).hidden = !!maxed || at < 0 || panes.length < 2; // กราฟราคาอยู่บนสุดเสมอ
   $('upBtn').disabled = at === 0; $('downBtn').disabled = at === panes.length - 1;
   b.dataset.pane = id; b.classList.toggle('on', !!maxed); b.title = maxed ? 'คืนขนาดเดิม (Esc หรือดับเบิลคลิก)' : 'ขยายเต็มกราฟ (หรือดับเบิลคลิก)'; b.setAttribute('aria-label', b.title);
-  Object.assign(bar.style, { top: s.top + 6 + 'px', right: chart.getSize(id, 'yAxis').width + 8 + 'px' });
+  Object.assign(bar.style, { top: s.top + (finger ? Math.max(s.height - 42, 0) : 6) + 'px', right: chart.getSize(id, 'yAxis').width + 8 + 'px' });
 }
 /* ---------- จัดลำดับช่อง indicator (▲ ▼ หรือลาก ⠿) ---------- */
 // library ไม่มีคำสั่งสลับช่อง จึงถอดแล้วสร้างใหม่ตามลำดับ เฉพาะช่องที่ตำแหน่งเปลี่ยน
@@ -230,7 +234,7 @@ function moveInd(id, to) {
   const redo = subs.slice(Math.min(from, to)).map(ind => [ind, { id: ind.pane, height: chart.getSize(ind.pane).height }]);
   redo.forEach(([ind]) => chart.removeIndicator(ind.pane, ind.name)); redo.forEach(([ind, keep]) => mountInd(ind, keep));
   state.inds = [...state.inds.filter(i => i.pane === 'candle_pane'), ...subs]; save();
-  setTimeout(() => placeMax(id)); // รอ library จัดความสูงก่อน
+  setTimeout(() => placeMax(tapped = id)); // รอ library จัดความสูงก่อน
 }
 let paneDrag = null; // { id, to }
 function dragPaneTo(y) {
@@ -244,19 +248,20 @@ function endPaneDrag(drop) {
   const d = paneDrag; paneDrag = null; $('dragPane').hidden = $('dropLine').hidden = true;
   if (d && drop && d.to != null) moveInd(d.id, d.to);
 }
-function removeInd(ind) { restorePanes(); chart.removeIndicator(ind.pane, ind.name); state.inds = state.inds.filter(i => i !== ind); save(); }
+function removeInd(ind) { restorePanes(); chart.removeIndicator(ind.pane, ind.name); state.inds = state.inds.filter(i => i !== ind); save(); if (finger) setTimeout(placeMax); }
 function editInd(ind) {
   const d = def(ind.name), isList = d.params === 'list';
   const lines = lineFigures(ind), hasParams = isList || d.params.length > 0;
   if (!hasParams && !lines.length) return;
   const fields = isList ? [['ค่า Length (คั่นด้วย ,)', ind.params.join(', ')]] : d.params.map((l, i) => [l, ind.params[i]]);
-  openForm(d.label, [...fields, ...lines.map(l => [l.title, l.color, 'color'])], all => {
-    const vals = all.slice(0, fields.length), colors = all.slice(fields.length);
+  const opts = d.options ?? [];
+  openForm(d.label, [...fields, ...opts.map(([k, t]) => [t, !!ind.opts?.[k], 'checkbox']), ...lines.map(l => [l.title, l.color, 'color'])], all => {
+    const vals = all.slice(0, fields.length), ticks = all.slice(fields.length, fields.length + opts.length), colors = all.slice(fields.length + opts.length);
     const nums = (isList ? vals[0].split(/[\s,]+/).filter(Boolean) : vals).map(Number);
     const bad = (hasParams && !nums.length) || nums.some((n, i) => !(n > 0 && n <= 5000) || !(Number.isInteger(n) || (d.decimal && i === 1) || d.levels?.includes(i)));
     if (bad) return 'ใส่ตัวเลขมากกว่า 0 (Length ต้องเป็นจำนวนเต็ม)';
     const wrong = d.check?.(nums); if (wrong) return wrong;
-    ind.params = nums;
+    ind.params = nums; if (opts.length) ind.opts = Object.fromEntries(opts.map(([k], i) => [k, ticks[i]]));
     const changed = lines.map((l, i) => [l, colors[i]]).filter(([l, c]) => l.color !== c);
     // ของ library ต้องเก็บครบทุกเส้นเพราะอ้างตามลำดับ
     if (changed.length) ind.colors = { ...ind.colors, ...Object.fromEntries((ind.name in OWN ? changed : lines.map((l, i) => [l, colors[i]])).map(([l, c]) => [l.key, c])) };
@@ -265,8 +270,8 @@ function editInd(ind) {
 }
 function openForm(title, fields, submit) {
   $('setTitle').textContent = title; $('setErr').textContent = '';
-  $('setBody').replaceChildren(...fields.map(([l, v, type]) => el('label', {}, l, el('input', { type: type ?? 'text', value: v, autocomplete: 'off' }))));
-  $('setForm').onsubmit = e => { const err = submit([...$('setBody').querySelectorAll('input')].map(i => i.value.trim())); if (err) { e.preventDefault(); $('setErr').textContent = err; } };
+  $('setBody').replaceChildren(...fields.map(([l, v, type]) => el('label', {}, l, el('input', { type: type ?? 'text', ...(type === 'checkbox' ? { checked: v } : { value: v }), autocomplete: 'off' }))));
+  $('setForm').onsubmit = e => { const err = submit([...$('setBody').querySelectorAll('input')].map(i => i.type === 'checkbox' ? i.checked : i.value.trim())); if (err) { e.preventDefault(); $('setErr').textContent = err; } };
   $('setDlg').showModal(); $('setBody').querySelector('input')?.select();
 }
 
@@ -613,8 +618,8 @@ function openSymbols(add, text = '') { adding = add; $('symTitle').textContent =
 
 /* ---------- ปุ่มและคีย์ลัด ---------- */
 function bind() {
-  bindFib(); bindVp(); REPLAY.init(); MARK.init(); SETUP.init();
-  $('replayBtn').onclick = e => { REPLAY.toggle(); e.currentTarget.blur(); }; $('markBtn').onclick = e => { MARK.set(); e.currentTarget.blur(); };
+  bindFib(); bindVp(); REPLAY.init(); SETUP.init();
+  $('replayBtn').onclick = e => { REPLAY.toggle(); e.currentTarget.blur(); };
   $('tfs').append(...Object.entries(TF).filter(([k]) => !MORE_TF.includes(k)).map(([k, [label]]) => { const b = el('button', { textContent: label, onclick: () => setTf(k) }); b.dataset.tf = k; return b; }));
   $('moreTf').append(el('option', { value: '', textContent: 'อื่นๆ', hidden: true }), ...MORE_TF.map(k => el('option', { value: k, textContent: TF[k][0] })));
   $('moreTf').onchange = e => { setTf(e.target.value); e.target.blur(); };
@@ -634,8 +639,9 @@ function bind() {
   $('watch').addEventListener('click', e => { if (small.matches && !e.target.closest('button')) $('side').hidden = true; });
   $('liveBtn').onclick = () => chart.scrollToRealTime(200);
   const yOf = e => e.clientY - $('chart').getBoundingClientRect().top;
-  $('stage').addEventListener('mousemove', e => { if (!maxed && !e.buttons && !$('paneBar').contains(e.target)) placeMax(paneAt(yOf(e))); });
-  $('stage').addEventListener('mouseleave', () => { if (!maxed && !paneDrag) placeMax(null); });
+  $('stage').addEventListener('pointerdown', e => { finger = e.pointerType === 'touch'; if (!finger || maxed || $('paneBar').contains(e.target)) return; const id = paneAt(yOf(e)); if (id) placeMax(tapped = id); }, true);
+  $('stage').addEventListener('mousemove', e => { if (!finger && !maxed && !e.buttons && !$('paneBar').contains(e.target)) placeMax(paneAt(yOf(e))); });
+  $('stage').addEventListener('mouseleave', () => { if (!finger && !maxed && !paneDrag) placeMax(null); });
   $('maxBtn').onclick = e => { toggleMax(e.currentTarget.dataset.pane); e.currentTarget.blur(); };
   for (const [k, step] of [['upBtn', -1], ['downBtn', 1]]) $(k).onclick = e => { const id = $('maxBtn').dataset.pane; moveInd(id, subPanes().indexOf(id) + step); e.currentTarget.blur(); };
   const grip = $('gripBtn');

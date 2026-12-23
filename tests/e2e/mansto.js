@@ -9,6 +9,8 @@ log('same as TA (true true)',await ev(`JSON.stringify(TA.stoch(chart.getDataList
 log('rooms diff vs Pine (0)',await ev(`(()=>{const R=${get}.result,v=R.map(r=>r.rsi);const run=(en,le,op)=>{let inC=false,left=false,saw=false,n=0;return v.map((x,i)=>{const p=v[i-1];if(p===undefined||x===undefined)return 0;if(inC&&op(p,x))saw=true;if(en(p,x)){if(!inC){inC=true;left=false;saw=false;n++}else if(left&&saw){left=false;saw=false;n++}else if(left&&!saw)left=false}if(inC&&le(p,x))left=true;return n})};
 const xo=l=>(p,x)=>p<=l&&x>l,xu=l=>(p,x)=>p>=l&&x<l;const a=run(xu(30),xo(30),xo(70)),b=run(xo(70),xu(70),xu(30));return R.filter((r,i)=>r.os!==a[i]||r.ob!==b[i]).length+' ห้อง '+a.at(-1)+'/'+b.at(-1)})()`));
 // ห้องย่อย: หาห้อง STO ทั้งหมดก่อน แล้วให้แต่ละห้องเป็นของห้อง RSI เดียว เทียบทั้งจำนวนและห้ามนับซ้ำ (เคยนับซ้ำที่ท้ายห้อง)
+const shot=async()=>(await ev(`chart.getDom(${one}.pane,'main').querySelector('canvas').toDataURL()`)),q0=await shot();
+log('ห้องย่อยปิดไว้ก่อน (true)',await ev(`!${one}.opts?.rooms&&${get}.minValue===-3`));await open();await p.check('#setBody input[type=checkbox]');await ok();await p.waitForTimeout(300);log('เปิดห้องย่อยที่ ⚙ (true)',await ev(`${one}.opts.rooms===true&&${get}.minValue===-16`)&&await shot()!==q0);
 log('sub-room ผิด (0)',await ev('('+require('../subrooms-check.js')+`)(${get}.result)`));
 await p.screenshot({path:S+'mansto-near.png'});await ev("chart.setBarSpace(4)");await p.waitForTimeout(200);log('fill (มากกว่า 0 ทั้งคู่)',await px());await p.screenshot({path:S+'mansto.png'});
 await ev('chart.setBarSpace(1)');await p.waitForTimeout(200);await p.screenshot({path:S+'mansto-far.png'});await ev('chart.setBarSpace(4)');

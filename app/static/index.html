@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="th" data-theme="dark">
+<html lang="th" data-theme="light">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Any TradingView</title><link rel="icon" href="data:,"><link rel="stylesheet" href="style.css">
@@ -13,7 +13,7 @@
     <option value="ohlc">แท่ง OHLC</option><option value="area">พื้นที่</option>
   </select><i></i>
   <button id="indBtn">ƒx Indicators</button><i></i>
-  <button id="replayBtn" title="ย้อนเวลาแล้วเดินทีละแท่ง ไม่เห็นอนาคต">⏮ Replay</button><button id="markBtn" title="จิ้มบนกราฟว่าจะเข้าและออกตรงไหน เก็บไว้ทบทวน ไม่ใช่การส่งออเดอร์ (กด = จะซื้อ, - จะขาย)">จุดของผม</button><i></i>
+  <button id="replayBtn" title="ย้อนเวลาแล้วเดินทีละแท่ง ไม่เห็นอนาคต">⏮ Replay</button><button id="markBtn" hidden title="จิ้มบนกราฟว่าจะเข้าและออกตรงไหน เก็บไว้ทบทวน ไม่ใช่การส่งออเดอร์ (กด = จะซื้อ, - จะขาย)">จุดของผม</button><i></i>
   <button id="undoBtn" title="เลิกทำเส้นที่วาด (Ctrl+Z)" aria-label="เลิกทำ">↶</button>
   <button id="redoBtn" title="ทำซ้ำ (Ctrl+Y)" aria-label="ทำซ้ำ">↷</button>
   <span class="grow"></span>
@@ -58,7 +58,7 @@
   </aside>
 </main>
 <section id="dock" aria-label="พอร์ต"><div id="dockGrip" title="ลากปรับความสูง" hidden></div>
-  <div id="dockBar"><button id="dockBtn" title="เปิดปิดรายงานพอร์ต (กด 9)"></button><div class="seg" id="modePick" role="group" aria-label="ส่งออเดอร์ไปที่"><button value="paper" title="ใช้ราคาจริง แต่ไม่ส่งออเดอร์ออกไปไหน">พอร์ตจำลอง</button><button value="mt5" title="ส่งเข้า MT5 จริง เฉพาะบัญชีเดโม">MT5 เดโม</button></div>
+  <div id="dockBar"><button id="dockBtn" title="เปิดปิดรายงานพอร์ต (กด 9)"></button><div class="seg" id="modePick" role="group" aria-label="ส่งออเดอร์ไปที่"><button value="paper" title="ใช้ราคาจริง แต่ไม่ส่งออเดอร์ออกไปไหน">พอร์ตจำลอง</button><button value="mt5" title="ส่งเข้า MT5 จริง เฉพาะบัญชีเดโม">MT5 เดโม</button></div><button id="barBtn" title="แสดงหรือซ่อนปุ่มซื้อ/ขายบนกราฟ">ปุ่มซื้อขาย</button>
     <div id="sums"></div><span id="dockWhy" role="status"></span></div>
   <div id="dockTabs" hidden><div id="tabs" role="tablist"><button role="tab" value="pos"></button><button role="tab" value="ord"></button><button role="tab" value="hist"></button><button role="tab" value="report"></button></div><select id="spanPick" aria-label="ช่วงเวลา"></select><span class="grow"></span><button id="resetBtn">เริ่มพอร์ตใหม่</button></div>
   <div id="dockBody" hidden></div></section>

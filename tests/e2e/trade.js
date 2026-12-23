@@ -2,6 +2,7 @@
 require('./lib')('trade',async({p,ev,box,log,S})=>{
 const wait=(ms=250)=>p.waitForTimeout(ms);let bad=0;const ok=(name,v,...x)=>{if(!v)bad++;log(v?'ok':'ผิด',name,...x)};
 const until=(x,t=6000)=>p.waitForFunction(x,null,{timeout:t}).then(()=>true,()=>false),val=id=>p.inputValue('#'+id).then(v=>+v.replace(/,/g,''));
+ok('ปุ่มซื้อขายซ่อนไว้ก่อน',await p.isHidden('#tradeBar')&&await p.isVisible('#barBtn'));await p.click('#barBtn');ok('เปิดจากแถบพอร์ต',await p.isVisible('#tradeBar'));
 await until('TRADE.snap&&TRADE.specs[state.symbol]');
 const hs=()=>ev("['candle_pane',...subPanes()].map(i=>Math.round(chart.getSize(i).height))");await ev("addInd('MEEKSTORSI')");await wait();const h0=await hs();await p.keyboard.press('9');await wait();const h1=await hs();await p.keyboard.press('9');await wait();const h2=await hs();ok('กางพอร์ต กราฟราคาไม่ถูกบีบ',h1[0]>=h1.slice(1).reduce((a,b)=>a+b)-6,h0.join(),h1.join());ok('ย่อพอร์ต คืนขนาดเดิม',h0.every((v,i)=>Math.abs(v-h2[i])<=2),h2.join());
 await ev("(state.inds.slice().forEach(removeInd))");
@@ -29,7 +30,7 @@ const o=await ev('TRADE.snap.orders[0]');await drag(`ord:${o.id}`,-15);ok('ล�
 await p.click('#dockBtn');await p.click('#tabs [value=ord]');ok('ตารางรอเข้า',(await p.textContent('#dockBody')).includes('Limit'));await p.click('.xBtn');await wait(100);ok('กดครั้งเดียวยังไม่ยกเลิก',await ev('TRADE.snap.orders.length')===1&&await p.textContent('.xBtn')==='กดอีกครั้ง');await p.click('.xBtn');ok('กดสองครั้ง ยกเลิก',await until('!TRADE.snap.orders.length'));
 await p.click('#tabs [value=pos]');await p.click('.xBtn');await p.click('.xBtn');ok('ปิดไม้จากตาราง',await until('!TRADE.snap.positions.length&&TRADE.hist.length===1'));ok('ไม่เหลือเส้นค้าง',await ev('TRADE.lines.size')===0);
 for(const side of ['buy','sell','buy']){await p.click(`#${side}Btn`);await p.click('#tGo');await until('TRADE.snap.positions.length===1');await wait(900);await p.click('.xBtn');await p.click('.xBtn');await until('!TRADE.snap.positions.length')}
-await p.click('#tabs [value=hist]');ok('ประวัติ 4 ไม้',await p.locator('#dockBody tbody tr').count()===4);await p.click('#tabs [value=report]');const net=await ev('TRADE.hist.reduce((a,x)=>a+x.profit,0)'),bal=await ev('TRADE.snap.balance');ok('กำไรสุทธิ = ยอดเงินที่เปลี่ยน',Math.abs(bal-5000-net)<.005,net.toFixed(2),bal);
+await p.click('#tabs [value=hist]');ok('ประวัติ 4 ไม้',await until("document.querySelectorAll('#dockBody tbody tr').length===4"),await p.locator('#dockBody tbody tr').count());await p.click('#tabs [value=report]');const net=await ev('TRADE.hist.reduce((a,x)=>a+x.profit,0)'),bal=await ev('TRADE.snap.balance');ok('กำไรสุทธิ = ยอดเงินที่เปลี่ยน',Math.abs(bal-5000-net)<.005,net.toFixed(2),bal);
 const tile=await p.locator('.tile b').first().textContent();ok('ตัวเลขสรุปตรง',tile.replace(/[^\d.]/g,'')===Math.abs(net).toFixed(2),tile);await p.hover('#curve svg');ok('ชี้กราฟแล้วขึ้นรายละเอียด',await p.locator('.tip').isVisible(),await p.textContent('.tip'));await p.screenshot({path:S+'trade-report.png'});
 
 await p.click('#buyBtn');await p.keyboard.press('Escape');ok('Esc ปิดหน้าต่าง',await ev('!TRADE.draft&&!TRADE.lines.size'));await p.click('#sellBtn');await p.fill('#tLot','0.03');await p.locator('#tLot').blur();await p.click('#tGo');await until('TRADE.snap.positions.length===1');
@@ -39,9 +40,10 @@ await p.click('#themeBtn');for(const [w,h] of [[1024,700],[390,800]]){await p.se
 await p.setViewportSize({width:1440,height:850});ok('ปิดท้าย รีเซ็ต',await reset(10000));
 
 // โหมด MT5: คำตอบปลอมทั้งหมด คำสั่งไม่ออกจาก browser
-const sent=[];let ready=false;const snap=()=>({mode:'mt5',ready,reason:ready?'':'เปิดปุ่ม Algo Trading ใน MT5 ก่อน',currency:'USD',balance:777,equity:777,profit:0,margin:0,positions:[],orders:[]});
+if(!await ev("typeof WEB!=='undefined'")){const sent=[];let ready=false;const snap=()=>({mode:'mt5',ready,reason:ready?'':'เปิดปุ่ม Algo Trading ใน MT5 ก่อน',currency:'USD',balance:777,equity:777,profit:0,margin:0,positions:[],orders:[]});
 await p.route('**/api/status*',r=>r.fulfill({json:{provider:'mt5',connected:true,label:'x'}}));await p.route('**/api/trade?mode=mt5',r=>r.fulfill({json:snap()}));await p.route('**/api/trade/history?mode=mt5',r=>r.fulfill({json:[]}));await p.route('**/api/trade/order',r=>{sent.push(r.request().postDataJSON());return r.fulfill({json:{id:1,price:1}})});
 await p.reload();await until("ready&&TRADE.snap",15000);ok('เริ่มที่พอร์ตจำลองเสมอจนกว่าจะเลือก',await ev("TRADE.snap.mode==='paper'"));await p.click('#modePick [value=mt5]');ok('สลับเป็น MT5',await until("TRADE.snap?.mode==='mt5'")&&(await p.textContent('#sums')).includes('777')&&(await p.textContent('#barMode'))==='MT5 เดโม');
 await p.click('#buyBtn');await until('TRADE.specs[state.symbol]');await wait(300);ok('ส่งไม่ได้เมื่อ Algo ปิด',await p.isDisabled('#tGo')&&/Algo/.test(await p.textContent('#tErr')));ready=true;await until('TRADE.snap.ready');await wait(600);await p.screenshot({path:S+'trade-mt5.png'});await p.click('#tGo');await wait(400);ok('คำสั่งระบุโหมด mt5 และส่งครั้งเดียว',sent.length===1&&sent[0].mode==='mt5'&&sent[0].key.length>20,JSON.stringify(sent));
-await p.click('#modePick [value=paper]');ok('กลับพอร์ตจำลอง',await until("TRADE.snap?.mode==='paper'"));
+await p.click('#modePick [value=paper]');ok('กลับพอร์ตจำลอง',await until("TRADE.snap?.mode==='paper'"));}
+await p.click('#buyBtn');await p.click('#barBtn');ok('ปิดปุ่ม = ปิดหน้าต่างและร่างด้วย',await p.isHidden('#tradeBar')&&await p.isHidden('#ticket')&&!await ev('TRADE.draft'));
 log('ผิดรวม (0)',bad);if(bad)process.exitCode=1})

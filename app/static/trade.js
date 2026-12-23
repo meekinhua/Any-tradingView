@@ -2,7 +2,7 @@
 // ปุ่มซื้อ/ขาย, เส้น SL/TP บนกราฟ และแถบพอร์ตข้างล่าง ใช้ตัวช่วยจาก app.js (state, chart, api, el, quotes, ...)
 // โหมด paper = พอร์ตจำลองใน server ของเราเอง, mt5 = บัญชีที่ MT5 ล็อกอินอยู่ (server ยอมส่งเฉพาะเดโม)
 const TRADE = (() => {
-  const T = state.trade = { mode: 'paper', open: false, height: 190, tab: 'pos', span: 'all', lots: {}, sl: true, tp: true, risk: 1, ...state.trade };
+  const T = state.trade = { mode: 'paper', open: false, bar: false, height: 190, tab: 'pos', span: 'all', lots: {}, sl: true, tp: true, risk: 1, ...state.trade };
   const MODE = { paper: 'พอร์ตจำลอง', mt5: 'MT5 เดโม' }, SIDE = { buy: 'ซื้อ', sell: 'ขาย' }, WHY = { sl: 'โดน SL', tp: 'ถึง TP', manual: 'ปิดเอง', stopout: 'เงินหมด' };
   const SPANS = { day: ['วันนี้', 0], week: ['7 วัน', 7], month: ['30 วัน', 30], all: ['ทั้งหมด', Infinity] };
   let snap = null, hist = [], histSig = '', specs = {}, draft = null, drag = null, armed = '', armTimer, toastTimer, pollId = 0, busy = false, looping = false, provider = '';
@@ -214,6 +214,7 @@ const TRADE = (() => {
     const s = snap, mt5 = T.mode === 'mt5';
     for (const b of $('modePick').children) { b.setAttribute('aria-pressed', b.value === T.mode); b.hidden = b.value === 'mt5' && provider !== 'mt5'; }
     $('tradeBar').dataset.mode = $('dock').dataset.mode = T.mode; $('barMode').textContent = MODE[T.mode];
+    $('tradeBar').hidden = !T.bar; $('barBtn').setAttribute('aria-pressed', T.bar);
     $('dockBtn').textContent = `พอร์ต ${T.open ? '▾' : '▴'}`; $('dockBtn').setAttribute('aria-expanded', T.open);
     $('sums').replaceChildren(...[['ยอดเงิน', money(s?.balance)], ['มูลค่าพอร์ต', money(s?.equity)], ['กำไรที่เปิดอยู่', money(s?.profit, true), color(s?.profit)], ...(mt5 ? [['มาร์จินใช้ไป', money(s?.margin)]] : [])]
       .map(([k, v, c]) => el('span', {}, el('small', { textContent: k }), el('b', { textContent: v, className: c ?? '' }))));
@@ -295,6 +296,7 @@ const TRADE = (() => {
     $('tPct').value = T.risk; $('tPct').onchange = e => { const v = parseFloat(e.target.value); T.risk = v > 0 && v <= 100 ? v : T.risk; e.target.value = T.risk; save(); }; $('tCalc').onclick = calcLot;
     $('tGo').onclick = submit; $('tClose').onclick = closeTicket;
     for (const b of $('modePick').children) b.onclick = () => setMode(b.value);
+    $('barBtn').onclick = () => { T.bar = !T.bar; save(); if (!T.bar) closeTicket(); applyStyle(); render(); };
     $('dockBtn').onclick = e => { toggleDock(); e.currentTarget.blur(); };
     for (const b of $('tabs').children) b.onclick = () => { T.tab = b.value; save(); render(); renderBody(); };
     $('spanPick').append(...Object.entries(SPANS).map(([k, [t]]) => el('option', { value: k, textContent: t }))); $('spanPick').onchange = e => { T.span = e.target.value; save(); renderBody(); e.target.blur(); };

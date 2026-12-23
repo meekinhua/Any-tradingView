@@ -1,7 +1,7 @@
 // เปิดครั้งแรก, เลือกแหล่งราคา, ค่าเริ่มต้น, ของที่ปั้นเอง (ต้องใช้ server ที่มี ATV_DATA ว่างๆ ไม่ใช่ --demo)
 require('./lib')('setup',async({p,ev,log,S})=>{let bad=0;const ok=(n,v,...x)=>{if(!v)bad++;log(v?'ok':'ผิด',n,...x)},wait=(ms=400)=>p.waitForTimeout(ms);
 ok('เปิดครั้งแรก: ถามแหล่งราคาเอง',await p.isVisible('#srcDlg')&&/ยินดีต้อนรับ/.test(await p.textContent('#srcTitle')));await p.screenshot({path:S+'setup-1.png'});
-ok('ค่าเริ่มต้น = ราคา + ตัวเดียว',await ev("state.inds.map(i=>i.name).join()")==='MEEKSTORSI'&&await ev("chart.getIndicatorByPaneId(state.inds[0].pane,'MEEKSTORSI').shortName")==='MeekinhuaStockMandayStoRSI');
+ok('เริ่มที่ธีมสว่าง',await ev("document.documentElement.dataset.theme==='light'"));ok('ค่าเริ่มต้น = ราคา + ตัวเดียว',await ev("state.inds.map(i=>i.name).join()")==='MEEKSTORSI'&&await ev("chart.getIndicatorByPaneId(state.inds[0].pane,'MEEKSTORSI').shortName")==='MeekinhuaStockMandayStoRSI');
 const cards=await p.locator('.pick b').allTextContents();ok('การ์ด',cards.length>=3,cards.join(' | '));
 if(/Exness/.test(cards[0])){await p.click('.pick >> nth=0');await wait();const a=p.locator('a.big').first();ok('ลิงก์สมัคร',/^https:\/\/one\.toexness\.com\/a\//.test(await a.getAttribute('href'))&&/ค่าคอมมิชชัน/.test(await p.textContent('#srcBody')));await p.screenshot({path:S+'setup-2.png'});await p.click('text=ย้อนกลับ');await wait(200)}
 await Promise.all([p.waitForNavigation(),p.click('.pick:has-text("ย้อนหลังยาว")')]);await p.waitForFunction('ready');await wait(1500);ok('สลับเป็นคริปโต ไม่ถามซ้ำ',await ev('state.symbol')==='BTCUSDT'&&!await p.isVisible('#srcDlg')&&await p.isHidden('#demoBar'),await ev('state.watch.join()'));await p.screenshot({path:S+'setup-3.png'});

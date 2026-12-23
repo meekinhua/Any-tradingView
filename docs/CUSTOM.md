@@ -67,6 +67,8 @@ addIndicator({
 - ช่องแยกใช้ `levels: [70, 30], min: 0, max: 100` ได้
 - เขียนผิดตรงไหน หน้า **แหล่งราคา** จะบอกชื่อไฟล์กับบรรทัด
 
+อยากได้ปุ่ม **จุดของผม** (จดว่าจะเข้า/ออกตรงไหน และเข้า/ออกใน Replay): สร้าง `custom/indicators/my-marks.js` ใส่บรรทัดเดียว `addEventListener('load', () => MARK.init());`
+
 ตัวอย่าง: [example-donchian.js](../custom/indicators/example-donchian.js) (ทับกราฟ), [example-rsi-ma.js](../custom/indicators/example-rsi-ma.js) (ช่องแยก)
 
 ## แหล่งราคา

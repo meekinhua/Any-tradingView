@@ -1,7 +1,7 @@
 # ส่วนประกอบของผู้อื่น
 
 - **KLineChart 9.8.12** (Copyright (c) 2019 lihu, Apache License 2.0) อยู่ใน `app/static/vendor/`
-  ไฟล์นี้ถูกแก้ 1 จุด: คลิกครั้งที่สองที่ตำแหน่งอื่นอย่างรวดเร็วจะนับเป็นคลิก ไม่ถูกทิ้ง  ข้อความ license เต็มอยู่ที่ `app/static/vendor/klinecharts.LICENSE`
+  ไฟล์นี้ถูกแก้ 2 จุด: ตั้ง maxValue ทีหลังแล้วไม่ไปทับ minValue และคลิกครั้งที่สองที่ตำแหน่งอื่นอย่างรวดเร็วจะนับเป็นคลิก ไม่ถูกทิ้ง  ข้อความ license เต็มอยู่ที่ `app/static/vendor/klinecharts.LICENSE`
 - ชุดติดตั้งแนบ Python (python-build-standalone), FastAPI, Uvicorn, NumPy, websockets, certifi และแพ็กเกจ MetaTrader5 ของ MetaQuotes พร้อม license ของแต่ละตัวในโฟลเดอร์ `python/`
 
 โปรแกรมนี้ไม่ใช่ผลิตภัณฑ์ของ TradingView, Exness, MetaQuotes, Binance หรือ Bitkub และบริษัทเหล่านี้ไม่ได้รับรองโปรแกรมนี้ ชื่อและเครื่องหมายการค้าเป็นของเจ้าของแต่ละราย

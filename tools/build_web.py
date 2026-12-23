@@ -23,11 +23,11 @@ def main():
     custom = '<script src="custom/list.js"></script>'
     first = '<script src="vendor/klinecharts.min.js">'
     assert html.count(head) == html.count(custom) == html.count(first) == 1
-    html = html.replace(head, '<link rel="icon" href="icon-192.png"><link rel="apple-touch-icon" href="icon-192.png"><link rel="manifest" href="app.webmanifest"><meta name="theme-color" content="#131722">'
+    html = html.replace(head, '<link rel="icon" href="icon-192.png"><link rel="apple-touch-icon" href="icon-192.png"><link rel="manifest" href="app.webmanifest"><meta name="theme-color" content="#ffffff">'
                               '<meta name="description" content="กราฟราคาแบบ real-time ทอง หุ้น คริปโต เปิดลิงก์ใช้ได้เลย รันในเครื่องคุณ">')
     html = html.replace(custom, "").replace(first, '<script src="about.js"></script><script src="sources.js"></script><script src="backend.js"></script>' + first)
     (OUT / "index.html").write_text(html, "utf-8")
-    (OUT / "app.webmanifest").write_text(json.dumps({"name": "Any TradingView", "short_name": "Any TV", "start_url": "./", "scope": "./", "display": "standalone", "background_color": "#131722", "theme_color": "#131722",
+    (OUT / "app.webmanifest").write_text(json.dumps({"name": "Any TradingView", "short_name": "Any TV", "start_url": "./", "scope": "./", "display": "standalone", "background_color": "#ffffff", "theme_color": "#ffffff",
                                                      "icons": [{"src": f"icon-{n}.png", "sizes": f"{n}x{n}", "type": "image/png"} for n in (192, 512)]}), "utf-8")
     for n in (192, 512):
         shutil.copy(ROOT / "docs" / "img" / f"icon-{n}.png", OUT)

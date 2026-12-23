@@ -1,10 +1,10 @@
 'use strict';
-/* จุดของผม: ผู้ใช้จิ้มบนกราฟว่าจะเข้าและออกตรงไหน เก็บที่ server (data/marks.json) ไว้ทบทวน ไม่ใช่ออเดอร์
+/* จุดของผม (ปิดไว้ เปิดด้วย MARK.init() ดู custom/indicators/_my-marks.js): ผู้ใช้จิ้มบนกราฟว่าจะเข้าและออกตรงไหน เก็บที่ server (data/marks.json) ไว้ทบทวน ไม่ใช่ออเดอร์
    ใน Replay กดแล้วเข้า/ออกที่ราคาปิดล่าสุดทันที (ย้อนไปจิ้มแท่งเก่าไม่ได้ เหมือนเล่นสด) และโดน SL เองเมื่อเดินถึง
    m = { id, symbol, side, tf, entry:{t,p}, seen, exit:{t,p}|null, exitTf, sl, replay, at, exitAt, why, whyOut, made }  t = เวลาเริ่มแท่งที่จิ้ม, seen = แท่งขวาสุดที่เห็นตอนจิ้ม (เห็นอนาคตไปแค่ไหน) */
 const MARK = (() => {
   const COLOR = { buy: '#1f5eff', sell: '#d32f3c' }, NAME = { buy: 'ซื้อ', sell: 'ขาย' };
-  let list = [], cur = null, wait = null, down = null, placed = 0, note = '', queue = Promise.resolve(); // wait = buy | sell | exit
+  let live = false, list = [], cur = null, wait = null, down = null, placed = 0, note = '', queue = Promise.resolve(); // wait = buy | sell | exit
   const mine = () => list.filter(m => m.symbol === state.symbol).sort((a, b) => a.entry.t - b.entry.t || a.made - b.made);
   const gain = m => m.exit ? (m.exit.p - m.entry.p) * (m.side === 'buy' ? 1 : -1) : null;
   // ใน Replay เห็นเฉพาะจุดที่เกิดก่อนเวลาที่ดูอยู่
@@ -28,13 +28,14 @@ const MARK = (() => {
     } });
 
   function draw() { // จุดเก็บเป็นเวลา จึงตามไปทุก TF; จุดที่เก่ากว่าแท่งที่โหลดไว้จะขึ้นเมื่อเลื่อนไปถึง
-    chart.removeOverlay({ groupId: 'mark' }); const L = chart.getDataList(); if (!ready || !L.length || !state.mark || hideDraw) return;
+    chart.removeOverlay({ groupId: 'mark' }); const L = chart.getDataList(); if (!ready || !L.length || !live || !state.mark || hideDraw) return;
     const at = q => ({ timestamp: L[idxAt(q.t)].timestamp, value: q.p });
     mine().forEach((m, i) => { if (m.entry.t < L[0].timestamp || !shown(m)) return; const out = outNow(m);
       chart.createOverlay({ name: 'myMark', id: 'mark_' + m.id, groupId: 'mark', lock: true, zLevel: 5, extendData: { m, n: i + 1, on: m === cur, out }, points: [at(m.entry), at(out ? m.exit : m.entry)],
         onClick: () => { if (!wait && Date.now() - placed > 400) { cur = m; note = ''; show(); } return true; }, onRightClick: () => true }, 'candle_pane'); });
   }
   function show() {
+    if (!live) return;
     const bar = $('markBar'), was = bar.hidden; bar.hidden = !state.mark; if (was !== bar.hidden) chart.resize();
     $('markBtn')?.setAttribute('aria-pressed', !!state.mark); $('chart').classList.toggle('marking', !!wait);
     if (cur && (cur.symbol !== state.symbol || !list.includes(cur))) { cur = null; if (wait === 'exit') wait = null; }
@@ -93,6 +94,8 @@ const MARK = (() => {
   }
   const set = () => { if (state.mark) { wait = null; cur = null; } state.mark = !state.mark; note = ''; save(); show(); };
   function init() {
+    if (live) return; live = true;
+    $('markBtn').hidden = false; $('markBtn').onclick = e => { set(); e.currentTarget.blur(); };
     $('markBar').append(...['buy', 'sell'].map(s => { const b = el('button', { textContent: s === 'buy' ? '▲ ผมจะซื้อ' : '▼ ผมจะขาย', title: s === 'buy' ? 'แล้วคลิกจุดเข้าบนกราฟ (กด =)' : 'แล้วคลิกจุดเข้าบนกราฟ (กด -)', onclick: e => { arm(s); e.currentTarget.blur(); } }); b.dataset.w = s; return b; }),
       el('span', { id: 'markSay', role: 'status' }), el('span', { id: 'markEdit', hidden: true },
         el('label', {}, 'SL', el('input', { id: 'markSl', inputMode: 'decimal', autocomplete: 'off', placeholder: 'ราคา', title: 'จุดยอมแพ้ ใน Replay จะปิดไม้ให้เองเมื่อราคาถึง' })), el('label', {}, 'เข้าเพราะ', el('input', { id: 'markIn', maxLength: 300, autocomplete: 'off', placeholder: 'ไม่ใส่ก็ได้' })), el('label', {}, 'ออกเพราะ', el('input', { id: 'markOut', maxLength: 300, autocomplete: 'off', placeholder: 'ไม่ใส่ก็ได้' })),

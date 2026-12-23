@@ -52,7 +52,7 @@ const keys=()=>ev("JSON.stringify([1,2].map(i=>vpRange(chart.getOverlayById(draw
 await p.click('[data-tf=H1]');await p.waitForFunction("ready&&state.tf==='H1'");await wait(400);await ev("deleteDrawing('vtoday')");
 await p.mouse.move(...at(.1,.9));await wait();await p.screenshot({path:S+'vp-live.png'});await p.click('#themeBtn');await wait(400);await p.screenshot({path:S+'vp-light.png'});
 // ---------- โหลดแท่งละเอียดไม่ได้ ----------
-await p.route('**/api/bars*tf=M1&*',x=>x.fulfill({json:[]}));await ev('vpCache.clear();chart.overrideOverlay({id:drawings()[0].id,extendData:{...drawings()[0].extendData}})');const alt=await fine();ok('ไม่มี M1 = ใช้ TF ถัดไป',alt.fine==='M2',alt.fine);await p.unroute('**/api/bars*tf=M1&*');
+if(!await ev("typeof WEB!=='undefined'")){await p.route('**/api/bars*tf=M1&*',x=>x.fulfill({json:[]}));await ev('vpCache.clear();chart.overrideOverlay({id:drawings()[0].id,extendData:{...drawings()[0].extendData}})');const alt=await fine();ok('ไม่มี M1 = ใช้ TF ถัดไป',alt.fine==='M2',alt.fine);await p.unroute('**/api/bars*tf=M1&*')}
 await p.click('[data-act=hide]');await wait();ok('ซ่อนได้',await px('#a020f0')===0);await p.click('[data-act=hide]');await wait();ok('แสดงคืน',await px('#a020f0')>50);
 await ev("deleteDrawing('vlive')");h=await hit();await p.mouse.click(h.x,h.y);await wait();await p.keyboard.press('Delete');await wait();ok('ลบ',await ev('drawings().length')===0&&await p.isHidden('#drawBar'));
 await p.click('[data-tool=segment]');await click(.4,.6);await click(.5,.7);await wait();ok('เส้นอื่นไม่มีปุ่มของ Volume Profile',await p.isVisible('#drawColor')&&await p.isHidden('#vpOpts'));

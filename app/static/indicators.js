@@ -176,6 +176,7 @@
     for (const [key, ob, os, fill] of [['k', sOb, sOs, 'stoFill'], ['rsi', rOb, rOs, 'rsiFill']]) {
       shade(o, key, ob, true, () => col(fill)); shade(o, key, os, false, () => col(fill));
     }
+    if (!c?.rooms) return false; // จำนวนห้องย่อย: ปิดไว้ก่อน เปิดได้ที่ ⚙
     const h = Math.min(16, y(0) - y(14));
     strip(o, 'osG', 'osN', y(-2), h, n => col(n % 2 ? 'osA' : 'osB'));
     strip(o, 'obG', 'obN', y(102) - h, h, n => col(n % 2 ? 'obA' : 'obB'));
@@ -212,7 +213,7 @@
     { name: 'STOCH', shortName: 'Stoch', precision: 2, calcParams: [9, 3, 3], minValue: 0, maxValue: 100,
       figures: [line('hi', '', C.grey, 1), line('lo', '', C.grey, 1), line('k', '%K', C.blue), line('d', '%D', C.orange)],
       calc: (d, { calcParams: [n, k, s] }) => stoch(d, n, k, s).map(x => ({ hi: 80, lo: 20, ...x })) },
-    { name: 'MEEKSTORSI', shortName: 'MeekinhuaStockMandayStoRSI', precision: 2, calcParams: [9, 3, 3, 80, 20, 14, 70, 30], minValue: -16, maxValue: 116, fills: STORSI_FILL,
+    { name: 'MEEKSTORSI', shortName: 'MeekinhuaStockMandayStoRSI', precision: 2, calcParams: [9, 3, 3, 80, 20, 14, 70, 30], minValue: -3, maxValue: 103, fills: STORSI_FILL,
       figures: [manLine('k', '%K', '#2196f3', '9c', 2), manLine('d', '%D', '#ff9800', '6e', 1),
         manLine('rsi', 'RSI', () => isLight() ? '#000000' : '#ffffff', '', 2)],
       calc: (d, { calcParams: [n, k, s, sOb, sOs, len, ob, os] }) => {
@@ -222,9 +223,9 @@
         const On = subRooms(O, K, down(sOs), up(sOb)), Bn = subRooms(B, K, up(sOb), down(sOs));
         return S.map((x, i) => ({ ...x, rsi: v[i], os: O[i], ob: B[i], osG: On[i].g, osN: On[i].n, obG: Bn[i].g, obN: Bn[i].n }));
       },
-      createTooltipDataSource: ({ indicator: { calcParams: p, result }, crosshair }) => {
+      createTooltipDataSource: ({ indicator: { calcParams: p, result, extendData: c }, crosshair }) => {
         const r = result[crosshair?.dataIndex] ?? result.at(-1);
-        return { calcParamsText: `(${p.slice(0, 3)} · RSI ${p[5]})  STO ในห้อง OS ${r?.osN || '-'} · OB ${r?.obN || '-'}` };
+        return { calcParamsText: `(${p.slice(0, 3)} · RSI ${p[5]})` + (c?.rooms ? `  STO ในห้อง OS ${r?.osN || '-'} · OB ${r?.obN || '-'}` : '') };
       },
       draw: manDraw },
     { name: 'ATR', shortName: 'ATR', series: 'price', calcParams: [14],
@@ -245,8 +246,8 @@
     item('RSI_W', 'RSI', 'Relative Strength Index', false, ['Length']),
     item('MACD_S', 'MACD', 'Moving Average Convergence Divergence', false, ['Fast', 'Slow', 'Signal']),
     item('STOCH', 'Stoch', 'Stochastic', false, ['%K Length', '%K Smooth', '%D Smooth']),
-    { ...item('MEEKSTORSI', 'MeekinhuaStockMandayStoRSI', 'STO 9,3,3 + RSI 14 ในช่องเดียว พร้อมสีห้อง RSI และเลขนับรอบ STO', false, ['STO %K Length', 'STO %K Smooth', 'STO %D Smooth', 'STO OB', 'STO OS', 'RSI Length', 'RSI OB', 'RSI OS']),
-      height: 210, defaults: [9, 3, 3, 80, 20, 14, 70, 30], levels: [3, 4, 6, 7],
+    { ...item('MEEKSTORSI', 'MeekinhuaStockMandayStoRSI', 'STO 9,3,3 + RSI 14 ในช่องเดียว พร้อมสีห้อง RSI (เปิดจำนวนห้องย่อยได้ที่ ⚙)', false, ['STO %K Length', 'STO %K Smooth', 'STO %D Smooth', 'STO OB', 'STO OS', 'RSI Length', 'RSI OB', 'RSI OS']),
+      height: 210, options: [['rooms', 'แสดงจำนวนห้องย่อย']], view: o => o?.rooms ? { minValue: -16, maxValue: 116 } : { minValue: -3, maxValue: 103 }, defaults: [9, 3, 3, 80, 20, 14, 70, 30], levels: [3, 4, 6, 7],
       check: p => [[3, 4, 'STO'], [6, 7, 'RSI']].map(([o, s, n]) => p[o] < 100 && p[s] < p[o] ? '' : `${n} OB ต้องน้อยกว่า 100 และมากกว่า OS`).find(Boolean) },
     item('ATR', 'ATR', 'Average True Range', false, ['Length']),
     item('CCI', 'CCI', 'Commodity Channel Index', false, ['Length']),
