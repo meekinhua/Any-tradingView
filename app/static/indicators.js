@@ -1,4 +1,7 @@
 /* Indicator ที่คำนวณตามสูตรที่ใช้ทั่วไป (RSI/ATR แบบ Wilder, MACD ไม่คูณ 2) */
+// ต้องอยู่ก่อนไฟล์ใน custom/indicators จึงจับข้อผิดพลาดตอนโหลดได้ด้วย
+const customErrors = [];
+addEventListener('error', e => { if (!/\/custom\/indicators\//.test(e.filename ?? '')) return; customErrors.push(`${decodeURIComponent(e.filename.split('/').pop().split('?')[0])} บรรทัด ${e.lineno}: ${e.message}`); if (typeof SETUP !== 'undefined') SETUP.report(); });
 (() => {
   const C = { blue: '#2962ff', orange: '#ff6d00', green: '#26a69a', red: '#ef5350', purple: '#7e57c2', grey: '#787b86' };
   const PALETTE = [C.blue, C.orange, '#e91e63', '#4caf50', '#ffb300', '#00bcd4', C.purple, '#8d6e63'];

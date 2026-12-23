@@ -2,6 +2,7 @@
 chcp 65001 >nul
 title Any TradingView
 cd /d "%~dp0"
+if not exist "app\boot.py" if exist "app.old\boot.py" ren app.old app
 if not exist "app\boot.py" (
   echo.
   echo   ยังไม่ได้แตกไฟล์ ZIP: คลิกขวาที่ไฟล์ ZIP เลือก Extract All ก่อน แล้วเปิดไฟล์นี้ใหม่

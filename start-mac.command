@@ -1,6 +1,7 @@
 #!/bin/bash
 # ดับเบิลคลิกเพื่อเปิด Any TradingView
 cd "$(dirname "$0")" || exit 1
+[ -f app/boot.py ] || { [ -f app.old/boot.py ] && mv app.old app; }  # อัปเดตค้างกลางทาง: ใช้รุ่นเดิม
 PY=python/bin/python3
 [ -x "$PY" ] || PY=.venv/bin/python
 if [ ! -x "$PY" ]; then

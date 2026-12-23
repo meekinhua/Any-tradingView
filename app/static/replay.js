@@ -59,7 +59,8 @@ const REPLAY = (() => {
   function back() { const L = chart.getDataList(); if (!on || !ready || stepping || L.length < 2) return; playing = false; T = L.at(-1).timestamp; note = ''; reset(); show(); }
   async function random() { // เริ่มวันที่ผู้ใช้ไม่รู้ล่วงหน้า ในช่วงที่ยังมีแท่งเล็กให้ดู
     const span = ms(state.tf) <= 9e5 ? 60 : ms(state.tf) <= 36e5 ? 200 : 900, symbol = state.symbol, tf = state.tf; playing = false;
-    try { const b = await next(symbol, tf, Math.floor(now() - (3 + Math.random() * span) * 864e5)); if (symbol !== state.symbol || tf !== state.tf) return; if (b) { on = false; begin(barEnd(b.timestamp, tf)); } else { note = 'ไม่มีข้อมูลช่วงนั้น กดสุ่มใหม่'; show(); } } catch (x) { note = `สุ่มไม่ได้: ${x.message}`; show(); }
+    try { // ไฟล์ CSV เก่าจบก่อนวันนี้: นับถอยจากแท่งสุดท้ายที่มี
+      const end = Math.min(now(), barEnd((await raw(symbol, tf, 1, Infinity)).at(-1)?.timestamp ?? now(), tf)), b = await next(symbol, tf, Math.floor(end - (3 + Math.random() * span) * 864e5)); if (symbol !== state.symbol || tf !== state.tf) return; if (b) { on = false; begin(barEnd(b.timestamp, tf)); } else { note = 'ไม่มีข้อมูลช่วงนั้น กดสุ่มใหม่'; show(); } } catch (x) { note = `สุ่มไม่ได้: ${x.message}`; show(); }
   }
   function quit() { open = pick = playing = false; note = ''; const was = on; on = false; made.clear(); if (was) reset(); show(); MARK.show(); }
   function toggle() { if (open) return quit(); open = pick = true; MARK.stop(); show(); }

@@ -23,8 +23,19 @@ class ProviderError(Exception):
     pass
 
 
+class Offline(ProviderError):
+    """พลาดชั่วคราว (เน็ตหลุด ต้นทางขัดข้อง) ลองใหม่เองได้โดยผู้ใช้ไม่ต้องแก้อะไร"""
+
+
+def mt5_running():
+    from setup import find_mt5
+    return find_mt5()["running"]
+
+
 class MT5Provider:
     name = "mt5"
+    LOCK = threading.RLock()  # library ของ MT5 มีตัวเดียวทั้งโปรแกรมและไม่รองรับการเรียกพร้อมกัน ทุก provider จึงใช้ lock เดียวกัน
+    rest = 15  # ต่อไม่ติด: พักกี่วินาทีก่อนลองใหม่ (ระหว่าง initialize ทั้งโปรแกรมค้าง)
 
     def __init__(self, path=None):
         try:
@@ -35,8 +46,9 @@ class MT5Provider:
             ) from e
         self.mt5 = mt5
         self.path = path
-        self.lock = threading.RLock()  # library ของ MT5 ไม่รองรับการเรียกพร้อมกัน
-        self.connected = False
+        self.lock = self.LOCK
+        self.connected = self.closed = self.opened = False
+        self.failed = None  # (เวลา, ข้อผิดพลาด) ของการต่อครั้งล่าสุด
         self.selected = set()
         self.prev_close = {}
         self.settled = set()  # (symbol, tf) ที่ MT5 โหลดประวัติครบแล้ว
@@ -52,20 +64,35 @@ class MT5Provider:
         return ProviderError(f"{what}: {msg} ({code})")
 
     def _connect(self):
+        if self.closed:  # คำขอที่ค้างจากก่อนสลับแหล่ง ห้ามไปต่อ MT5 ตัวเดิมกลับมา
+            raise ProviderError("สลับแหล่งราคาแล้ว")
         if self.connected:
             return
+        if self.failed and time.monotonic() - self.failed[0] < self.rest:
+            raise self.failed[1]
         self.selected.clear()
         self.settled.clear()
         self.prev_close.clear()
-        ok = self.mt5.initialize(self.path, timeout=40_000) if self.path else self.mt5.initialize(timeout=40_000)
+        # initialize เปิด MT5 ให้เอง: ทำเฉพาะครั้งแรก ผู้ใช้ปิด MT5 ทีหลังแล้วต้องไม่เด้งกลับมา
+        if self.opened and not mt5_running():
+            self.failed = time.monotonic(), ProviderError("MT5 ปิดอยู่ เปิดโปรแกรม MT5 แล้วรอสักครู่ กราฟจะต่อให้เอง")
+            raise self.failed[1]
+        wait = 10_000 if self.opened else 40_000
+        ok = self.mt5.initialize(self.path, timeout=wait) if self.path else self.mt5.initialize(timeout=wait)
         if not ok:
-            raise self._error("ต่อ MT5 ไม่ได้ - เปิดโปรแกรม MT5 และล็อกอินบัญชีก่อน")
-        self.connected = True
+            self.failed = time.monotonic(), self._error("ต่อ MT5 ไม่ได้ - เปิดโปรแกรม MT5 และล็อกอินบัญชีก่อน")
+            raise self.failed[1]
+        self.connected = self.opened = True
+        self.failed = None
 
     def close(self):
         with self.lock:
-            self.connected = False
+            self.connected, self.closed = False, True
             self.mt5.shutdown()
+
+    def reopen(self):
+        """ต่อตัวใหม่ไม่สำเร็จ: กลับมาใช้ตัวนี้"""
+        self.closed, self.failed = False, None
 
     def _select(self, symbol):
         self._connect()

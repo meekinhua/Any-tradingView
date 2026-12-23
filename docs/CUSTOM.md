@@ -86,7 +86,8 @@ class MyApi(Source):
         return [{"name": "GOLD", "description": "ทองคำ", "group": "โลหะ", "digits": 2, "visible": True}]
 
     def bars(self, symbol, tf, count, before_ms=None):      # tf = M1 M5 M15 H1 H4 D1 ...  เวลาเป็นมิลลิวินาที UTC เรียงเก่าไปใหม่
-        rows = self.get_json("https://api.example.com/candles", {"symbol": symbol, "tf": tf, "limit": count})
+        # before_ms มีค่าตอนผู้ใช้เลื่อนไปดูแท่งเก่า ต้องส่งต่อให้ API ไม่งั้นได้แท่งเดิมซ้ำ
+        rows = self.get_json("https://api.example.com/candles", {"symbol": symbol, "tf": tf, "limit": count, **({"end": before_ms - 1} if before_ms else {})})
         return [{"timestamp": r["t"], "open": r["o"], "high": r["h"], "low": r["l"], "close": r["c"], "volume": r["v"]} for r in rows]
 
     def quote(self, symbol):

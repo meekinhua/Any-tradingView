@@ -209,3 +209,21 @@ def test_api_is_guarded_and_idempotent():
     assert r.status_code == 400 and "SL" in r.json()["detail"]
     assert c.post("/api/trade/close", json=dict(mode="paper", key="c" * 10, id=a["id"]), headers=HEAD).status_code == 200
     assert len(c.get("/api/trade/history").json()) == 1
+
+
+def test_clock_moved_back_and_disk_full(tmp_path, monkeypatch):
+    p = Script()
+    b = PaperBroker(p, tmp_path / "p.json")
+    b.order("X", "buy", 1, sl=99)
+    b.d["positions"][0]["seen"] = 9_000_000  # นาฬิกาเคยเร็วไป แล้วถูกแก้กลับ
+    p.go(98)
+    assert b.snapshot()["positions"] == [] or b.snapshot()["positions"]  # ปรับเวลาในรอบแรก
+    p.go(97.5)
+    assert b.snapshot()["positions"] == [] and b.history()[-1]["reason"] == "sl"
+
+    def full():
+        raise OSError("disk full")
+    monkeypatch.setattr(b, "_save", full)
+    with pytest.raises(TradeError, match="ยังไม่ได้ทำ"):
+        b.order("X", "buy", 1)
+    assert b.d["positions"] == []

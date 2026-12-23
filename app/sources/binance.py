@@ -2,9 +2,10 @@
 futures = ทอง เงิน น้ำมัน หุ้นสหรัฐ คริปโต,  binance = คริปโต Spot ย้อนหลังหลายปี"""
 import json
 import math
+import time
 
-from providers import TIMEFRAMES, ProviderError
-from sources import Pipe, Source
+from providers import TIMEFRAMES
+from sources import Pipe, ProviderError, Source
 
 FRAMES = {"M1": "1m", "M3": "3m", "M5": "5m", "M15": "15m", "M30": "30m", "H1": "1h", "H2": "2h", "H4": "4h", "H6": "6h",
           "H8": "8h", "H12": "12h", "D1": "1d", "W1": "1w", "MN1": "1M"}
@@ -31,8 +32,21 @@ class Binance(Source):
 
     def __init__(self):
         super().__init__()
-        self.book = {}
-        self.pipe = Pipe(self.stream, lambda s: json.dumps({"method": "SUBSCRIBE", "params": [f"{x.lower()}@bookTicker" for x in s], "id": 1}), self._take)
+        self.book, self.bad = {}, (0, None)
+        self.pipe = Pipe(self.stream, lambda s: json.dumps({"method": "SUBSCRIBE", "params": [f"{x.lower()}@bookTicker" for x in s], "id": 1}), self._take, self.book.clear)
+
+    def get_json(self, *args, **kw):
+        """พลาดแล้วพัก: เน็ตหลุด 3 วินาที ถูกปฏิเสธ 30 วินาที ไม่งั้นหน้าเว็บถามซ้ำรัวจนโดนบล็อกยาว"""
+        until, e = self.bad
+        if e and time.monotonic() < until:
+            raise e
+        try:
+            return super().get_json(*args, **kw)
+        except ProviderError as err:
+            code = getattr(err.__cause__, "code", None)
+            if code != 400:  # 400 = ถามผิดเฉพาะตัวนั้น ตัวอื่นไม่เกี่ยว
+                self.bad = time.monotonic() + (30 if code in (403, 418, 429, 451) else 3), err
+            raise
 
     def _take(self, m):
         d = m.get("data")

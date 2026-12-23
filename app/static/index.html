@@ -6,7 +6,7 @@
 </head>
 <body>
 <header>
-  <button id="symbolBtn" class="strong" title="ค้นหา symbol (พิมพ์ได้เลย)"></button><i></i>
+  <button id="symbolBtn" class="strong" title="เปลี่ยนตัวที่ดู (พิมพ์ชื่อได้เลย)"></button><i></i>
   <nav id="tfs" aria-label="Timeframe"></nav><select id="moreTf" aria-label="Timeframe อื่น" title="Timeframe อื่น"></select><i></i>
   <select id="chartType" aria-label="ชนิดกราฟ">
     <option value="candle_solid">แท่งเทียน</option><option value="candle_up_stroke">แท่งเทียนกลวง</option>
@@ -25,6 +25,7 @@
   <button id="sideBtn" title="ซ่อน/แสดง watchlist">☰</button>
 </header>
 <div id="demoBar" hidden><span id="demoText">ราคาจำลอง: ของปลอมไว้ลองเล่น ห้ามใช้ตัดสินใจเทรด</span> <button id="demoFix">ใช้ราคาจริง</button></div>
+<div id="updateBar" role="status" hidden></div>
 <div id="errorBar" role="alert" hidden></div>
 <div id="replayBar" role="toolbar" aria-label="Replay" hidden></div>
 <div id="markBar" role="group" aria-label="จิ้มจุดเข้าออกของผม" hidden></div>
@@ -40,6 +41,7 @@
       <div class="seg" id="tType"><button value="now">Market</button><button value="wait">รอราคา</button></div>
       <div class="tRow" id="tPriceRow"><label for="tPrice">ราคาที่รอ</label><input id="tPrice" inputmode="decimal" autocomplete="off"></div>
       <div class="tRow"><label for="tLot">Lot</label><button data-lot="-1" aria-label="ลด lot">−</button><input id="tLot" inputmode="decimal" autocomplete="off"><button data-lot="1" aria-label="เพิ่ม lot">＋</button></div>
+      <div id="tUnit" class="tiny"></div>
       <div class="tRow"><label><input type="checkbox" id="tSlOn"> SL</label><input id="tSl" inputmode="decimal" autocomplete="off" aria-label="ราคา SL"><span id="tSlSum" class="down"></span></div>
       <div class="tRow"><label><input type="checkbox" id="tTpOn"> TP</label><input id="tTp" inputmode="decimal" autocomplete="off" aria-label="ราคา TP"><span id="tTpSum" class="up"></span></div>
       <div class="tRow"><label for="tPct">เสี่ยง %</label><input id="tPct" inputmode="decimal" autocomplete="off"><button id="tCalc" title="หา lot ที่โดน SL แล้วเสียไม่เกิน % นี้ของพอร์ต">คิด lot ให้</button></div>
@@ -65,7 +67,7 @@
 <footer><span id="conn"></span><span class="grow"></span><span id="clock"></span>
   <select id="tz" aria-label="เขตเวลา"><option value="th">เวลาไทย</option><option value="utc">UTC</option><option value="server">เวลาเซิร์ฟเวอร์ (เหมือน MT5)</option></select></footer>
 <dialog id="symDlg"><div class="dlgHead"><b id="symTitle"></b><button data-close>✕</button></div>
-  <input id="symInput" placeholder="ค้นหา เช่น XAUUSD" autocomplete="off" spellcheck="false"><div id="symList" class="list"></div></dialog>
+  <input id="symInput" placeholder="พิมพ์ชื่อ เช่น XAU หรือ ทอง" autocomplete="off" spellcheck="false"><div id="symList" class="list"></div></dialog>
 <dialog id="indDlg"><div class="dlgHead"><b>Indicators</b><button data-close>✕</button></div>
   <input id="indInput" placeholder="ค้นหา indicator" autocomplete="off"><div id="indList" class="list"></div></dialog>
 <dialog id="setDlg"><form method="dialog" id="setForm"><div class="dlgHead"><b id="setTitle"></b></div>

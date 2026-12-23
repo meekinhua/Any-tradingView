@@ -26,18 +26,21 @@ const WEB = (() => {
     const buy = x.side === 'buy'; if ('price' in x) { const p = buy ? ask : bid; return (buy === (x.type === 'limit') ? p <= x.price : p >= x.price) ? 'fill' : ''; }
     const p = buy ? bid : ask; return x.sl && (buy ? p <= x.sl : p >= x.sl) ? 'sl' : x.tp && (buy ? p >= x.tp : p <= x.tp) ? 'tp' : '';
   };
-  function run(d, symbol, path) { // path = [[เวลา, bid, ask]] ไล่ตามเวลา
+  function run(d, symbol, path) { // path = [[เวลา, bid, ask, เวลาเปิดของแท่งที่มา]] ไล่ตามเวลา; แท่งที่เริ่มก่อนเปิดหรือแก้ไม้ (born) ไม่นับ เพราะ high/low อาจเกิดก่อน
     let changed = false;
-    for (const [t, bid, ask] of path) for (let again = true; again;) { again = false;
-      for (const x of [...d.positions, ...d.orders]) { if (x.symbol !== symbol || t <= x.seen) continue; const why = hit(x, bid, ask); if (!why) continue;
-        changed = again = true; if (why === 'fill') { d.orders.splice(d.orders.indexOf(x), 1); const { id, side, volume, sl, tp } = x; d.positions.push({ id, symbol, side, volume, sl, tp, open: x.type === 'limit' ? x.price : side === 'buy' ? ask : bid, openTime: t, seen: t }); }
+    for (const [t, bid, ask, from = t] of path) for (let again = true; again;) { again = false;
+      for (const x of [...d.positions, ...d.orders]) { if (x.symbol !== symbol || t <= x.seen || from < (x.born ?? x.openTime ?? x.time)) continue; const why = hit(x, bid, ask); if (!why) continue;
+        changed = again = true; if (why === 'fill') { d.orders.splice(d.orders.indexOf(x), 1); const { id, side, volume, sl, tp } = x; d.positions.push({ id, symbol, side, volume, sl, tp, open: x.type === 'limit' ? x.price : side === 'buy' ? ask : bid, openTime: t, born: from, seen: t }); }
         else shut(d, x, why === 'sl' ? (x.side === 'buy' ? bid : ask) : x.tp, t, why); break; } }
     const end = path.at(-1)?.[0]; if (end) for (const x of [...d.positions, ...d.orders]) if (x.symbol === symbol) x.seen = Math.max(x.seen, end); return changed;
   }
   // ราคาตั้งแต่ since: ช่วงสั้นใช้ราคาล่าสุด ช่วงที่ปิดหน้าเว็บไปประมาณจากแท่ง 1 นาที
   async function path(symbol, since) {
     const now = await tick(symbol), gap = now[2] - now[1], out = [];
-    if (now[0] - since > 90000) for (const b of await src.bars(symbol, 'M1', Math.min(5000, Math.ceil((now[0] - since) / 6e4) + 2))) (b.close >= b.open ? [b.open, b.low, b.high, b.close] : [b.open, b.high, b.low, b.close]).forEach((p, i) => { const t = b.timestamp + i * 15000; if (t > since && t < now[0]) out.push([t, p, p + gap]); });
+    if (now[0] - since > 5000) { // แท็บที่ซ่อนอยู่ browser ปลุกนาทีละครั้ง จึงต้องดูจากแท่งด้วย
+      const tf = ['M1', 'M5', 'M15', 'H1'].find(k => (now[0] - since) / (FRAME[k] * 1000) < 4990) ?? 'D1', step = FRAME[tf] * 1000;
+      for (const b of await src.bars(symbol, tf, Math.min(5000, Math.ceil((now[0] - since) / step) + 2))) if (b.timestamp + step > since) (b.close >= b.open ? [b.open, b.low, b.high, b.close] : [b.open, b.high, b.low, b.close]).forEach((p, i) => out.push([Math.min(Math.max(b.timestamp + i * step / 4, since + 1 + i), now[0] - 1), p, p + gap, b.timestamp]));
+    }
     return [...out, now];
   }
   let job = null; const sync = () => job ??= doSync().finally(() => { job = null; });
@@ -49,7 +52,7 @@ const WEB = (() => {
     if (changed || Object.keys(got).some(s => got[s].length > 1) || Date.now() - (sync.at ?? 0) > 10000) { sync.at = Date.now(); keep(d); } return got;
   }
   setInterval(() => sync().catch(() => {}), 700);
-  const bare = ({ seen, ...x }) => x, pick = (d, id) => { const x = [...d.positions, ...d.orders].find(q => q.id === id); if (!x) throw new Deny('ไม้นี้ปิดหรือถูกยกเลิกไปแล้ว'); return x; }, near = async (x, ...v) => { const { tickSize } = await src.spec(x); return v.map(q => q ? fit(q, tickSize) : null); };
+  const bare = ({ seen, born, ...x }) => x, pick = (d, id) => { const x = [...d.positions, ...d.orders].find(q => q.id === id); if (!x) throw new Deny('ไม้นี้ปิดหรือถูกยกเลิกไปแล้ว'); return x; }, near = async (x, ...v) => { const { tickSize } = await src.spec(x); return v.map(q => q ? fit(q, tickSize) : null); };
   const paper = {
     async snapshot() {
       const got = await sync() ?? {}, d = book(); let total = 0; const positions = []; for (const x of d.positions) { let price = null, profit = null; try { const [, b, a] = got[x.symbol]?.at(-1) ?? await tick(x.symbol); price = x.side === 'buy' ? b : a; profit = +worth(x, b, a).toFixed(2); total += profit; } catch { /* ยังไม่มีราคา */ } positions.push({ ...bare(x), price, profit }); }
@@ -58,12 +61,12 @@ const WEB = (() => {
     async history() { await sync(); return book().history; },
     async order({ symbol, side, volume, ...o }) {
       const spec = await src.spec(symbol), [t, bid, ask] = await tick(symbol), v = lots(spec, volume), [price, sl, tp] = await near(symbol, o.price, o.sl, o.tp), d = book(); if (d.balance <= 0) throw new Deny('เงินในพอร์ตจำลองหมดแล้ว กดเริ่มพอร์ตใหม่');
-      levels(side, price ?? bid, price ?? ask, sl, tp); const x = { id: d.next++, symbol, side, volume: v, sl, tp, seen: t };
+      levels(side, price ?? bid, price ?? ask, sl, tp); const x = { id: d.next++, symbol, side, volume: v, sl, tp, seen: t, born: t };
       if (price) d.orders.push({ ...x, price, type: pending(side, price, bid, ask), time: t }); else d.positions.push({ ...x, open: side === 'buy' ? ask : bid, openTime: t }); keep(d); return { id: x.id, price: price ?? (side === 'buy' ? ask : bid) };
     },
     async modify({ id, ...o }) {
       await sync(); const symbol = pick(book(), id).symbol, [, bid, ask] = await tick(symbol), [price, sl, tp] = await near(symbol, o.price, o.sl, o.tp), d = book(), x = pick(d, id);
-      if ('price' in x) { const p = price ?? x.price; levels(x.side, p, p, sl, tp); Object.assign(x, { price: p, type: pending(x.side, p, bid, ask) }); } else levels(x.side, bid, ask, sl, tp); Object.assign(x, { sl, tp }); keep(d); return {};
+      if ('price' in x) { const p = price ?? x.price; levels(x.side, p, p, sl, tp); Object.assign(x, { price: p, type: pending(x.side, p, bid, ask) }); } else levels(x.side, bid, ask, sl, tp); Object.assign(x, { sl, tp, born: Date.now() }); keep(d); return {};
     },
     async close({ id, volume }) {
       await sync(); const symbol = pick(book(), id).symbol, spec = await src.spec(symbol), [t, bid, ask] = await tick(symbol), d = book(), x = pick(d, id);
@@ -74,11 +77,19 @@ const WEB = (() => {
   const sent = new Map(), once = (name, b) => { if (b.mode !== 'paper') throw new Deny('รุ่นเว็บมีเฉพาะพอร์ตจำลอง'); if (!sent.has(b.key)) sent.set(b.key, paper[name](b)); return sent.get(b.key); };
 
   /* ---------- ที่หน้ากราฟเรียก ---------- */
-  let fresh = null; { const was = read('version', null); if (was !== APP.version) { write('version', APP.version); if (was) fresh = { from: was, to: APP.version, notes: APP.notes }; } }
+  let fresh = null; { const was = read('version', null); if (was !== APP.version) { try { write('version', APP.version); } catch { /* browser ปิดที่เก็บข้อมูล: ยังดูกราฟได้ */ } if (was) fresh = { from: was, to: APP.version, notes: APP.notes }; } }
+  // เปิดครั้งแรกในประเทศที่ฟิวเจอร์สใช้ไม่ได้: ใช้ตลาด Spot แทนและบอกผู้ใช้ (เน็ตหลุดเฉยๆ ไม่สลับ ไม่งั้นพอร์ตและหน้าจอที่ตั้งไว้หายไปจากสายตา)
+  let trouble = '';
+  async function names() {
+    try { return await src.symbols(); } catch (e) {
+      const used = read('source', null) || read('paper-futures', null) || /"from":"futures"/.test(localStorage.getItem('any-tradingview') ?? '');
+      if (src !== all[0] || forced || used || ![403, 451].includes(e.cause)) throw e;
+      src = all[1]; trouble = 'Binance Futures ใช้ในประเทศนี้ไม่ได้ จึงแสดงตลาด Spot แทน มีคริปโตและ PAXG ที่อิงราคาทอง'; return src.symbols();
+    }
+  }
   const GET = {
-    status: async () => ({ provider: src.name, connected: true, label: src.label }),
-    symbols: async () => { try { return await src.symbols(); } catch (e) { // เปิดครั้งแรกในที่ที่ฟิวเจอร์สใช้ไม่ได้: ลองตลาด Spot ให้เอง
-      if (src !== all[0] || forced || read('source', null)) throw e; src = all[1]; return src.symbols(); } },
+    status: async () => { await names().catch(() => {}); return { provider: src.name, connected: true, label: src.label, late: src.late }; },
+    symbols: names,
     bars: q => { if (!FRAME[q.tf]) throw new Deny('timeframe ไม่ถูกต้อง'); return src.bars(q.symbol, q.tf, Math.min(5000, Math.max(1, +q.count || 1500)), +q.before || undefined); },
     spec: q => src.spec(q.symbol), trade: () => paper.snapshot(), 'trade/history': () => paper.history(), marks: async () => read('marks', []),
     setup: async () => ({ app: 'any-tradingview', web: true, version: APP.version, repo: APP.repo, link: APP.exness_link, source: src.name, using: src.name, autoUpdate: true, saved: true, mt5Path: null, mt5: { supported: false, installed: [], running: false }, errors: [], updated: [fresh, fresh = null][0],
@@ -99,13 +110,15 @@ const WEB = (() => {
 
   // แทน /ws: ส่งแท่งล่าสุดและราคาของ watchlist เมื่อมีอะไรเปลี่ยน
   class LocalSocket {
-    constructor() { this.readyState = 0; setTimeout(() => { this.readyState = 1; this.onopen?.(); this.loop(); }); }
+    constructor() { this.readyState = 0; this.busy = new Set(); this.got = new Map(); setTimeout(() => { this.readyState = 1; this.onopen?.(); this.loop(); }); }
     send(text) { this.sub = JSON.parse(text); }
     close() { if (this.readyState === 3) return; this.readyState = 3; setTimeout(() => this.onclose?.()); }
     async loop() {
       while (this.readyState === 1) {
-        const s = this.sub; if (s?.symbol) { let bars = [], error = null; const [b, ...q] = await Promise.allSettled([src.latest(s.symbol, s.tf), ...s.watch.slice(0, 60).map(x => src.quote(x))]);
-          if (b.status === 'fulfilled') bars = b.value; else error = b.reason.message; const data = JSON.stringify({ symbol: s.symbol, tf: s.tf, bars, quotes: q.filter(x => x.status === 'fulfilled').map(x => x.value), offset: 0, error }); if (data !== this.last && this.readyState === 1) { this.last = data; this.onmessage?.({ data }); } }
+        const s = this.sub; if (s?.symbol) { let bars = [], error = null; const list = s.watch.slice(0, 60);
+          for (const x of list) if (!this.busy.has(x)) { this.busy.add(x); src.quote(x).then(q => this.got.set(x, q), () => this.got.delete(x)).finally(() => this.busy.delete(x)); } // ราคาในรายการช้าตัวเดียว ไม่ให้แท่งบนกราฟรอ
+          try { bars = await src.latest(s.symbol, s.tf); } catch (e) { error = e.message; }
+          const data = JSON.stringify({ symbol: s.symbol, tf: s.tf, bars, quotes: list.map(x => this.got.get(x)).filter(Boolean), offset: 0, late: src.late, trouble, error }); if (data !== this.last && this.readyState === 1) { this.last = data; this.onmessage?.({ data }); } }
         await new Promise(r => setTimeout(r, 300));
       }
     }
@@ -113,4 +126,16 @@ const WEB = (() => {
   window.WebSocket = LocalSocket;
   return { addFiles: files => find('csv').add(files), clearFiles: () => find('csv').clear(), get source() { return src; } };
 })();
-if ('serviceWorker' in navigator && location.protocol === 'https:' || ['localhost', '127.0.0.1'].includes(location.hostname) && !new URLSearchParams(location.search).has('nosw')) navigator.serviceWorker?.register('sw.js').catch(() => {});
+if ('serviceWorker' in navigator && location.protocol === 'https:' || ['localhost', '127.0.0.1'].includes(location.hostname) && !new URLSearchParams(location.search).has('nosw')) {
+  // รุ่นใหม่โหลดเบื้องหลังเสร็จแล้วขึ้นแถบให้ผู้ใช้กดเอง กดแล้วได้รุ่นใหม่ในครั้งเดียว
+  const sw = navigator.serviceWorker; let had = !!sw?.controller;
+  sw?.addEventListener('controllerchange', async () => {
+    if (!had) return void (had = true); // เปิดครั้งแรก
+    const v = await realFetch('about.js').then(r => r.text()).then(t => t.match(/"version": "([^"]+)"/)?.[1]).catch(() => null);
+    SETUP.offer(v && v !== APP.version ? v : 'new', () => location.reload());
+  });
+  sw?.register('sw.js').then(reg => {
+    const look = () => { if (!document.hidden) reg.update().catch(() => {}); };
+    document.addEventListener('visibilitychange', look); setInterval(look, 30 * 6e4);
+  }).catch(() => {});
+}

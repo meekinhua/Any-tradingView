@@ -5,6 +5,7 @@
 ใช้ได้ด้วย library มาตรฐานของ Python ล้วน เพราะรันก่อนลงอย่างอื่น
 """
 import hashlib
+import http.client
 import io
 import json
 import os
@@ -23,6 +24,7 @@ ROOT = APP.parent
 DATA = Path(os.environ.get("ATV_DATA") or ROOT / "data")
 CONFIG = json.loads((APP / "config.json").read_text("utf-8"))
 MAX_ZIP = 50_000_000
+RESTART = 75  # server.py จบด้วยรหัสนี้ = ผู้ใช้กด "อัปเดตเลย"
 
 
 def say(text):
@@ -72,9 +74,15 @@ def install(app):
     if stamp.exists() and stamp.read_text() == mark:
         return True
     say("กำลังเตรียมส่วนประกอบ ครั้งแรกอาจใช้เวลา 1-3 นาที ...")
-    args = [a for f in files for a in ("-r", str(f))]
-    if subprocess.run([sys.executable, "-m", "pip", "install", "-q", "--disable-pip-version-check", *args]).returncode:
-        return False
+
+    def pip(*names):
+        return subprocess.run([sys.executable, "-m", "pip", "install", "-q", "--disable-pip-version-check", *[a for f in names for a in ("-r", str(f))]]).returncode == 0
+    if not pip(*files):
+        # custom/requirements.txt เขียนผิดบรรทัดเดียวต้องไม่ทำให้เปิดโปรแกรมไม่ได้
+        if len(files) < 2 or not pip(files[0]):
+            return False
+        say("ลง library ใน custom/requirements.txt ไม่ได้ ข้ามไปก่อน ของที่ปั้นเองบางตัวอาจไม่ขึ้น")
+        return True
     stamp.write_text(mark)
     return True
 
@@ -107,15 +115,30 @@ def move(a, b):
             time.sleep(.3)
 
 
-def update():
-    """คืน True เมื่อสลับเป็นรุ่นใหม่แล้ว"""
-    if (ROOT / ".git").exists() or settings().get("auto_update") is False:
+def latest():
+    api = os.environ.get("ATV_RELEASE_API") or f"https://api.github.com/repos/{CONFIG['repo']}/releases/latest"
+    return json.loads(fetch(api, 5, 2_000_000))
+
+
+def newer():
+    """เลขรุ่นใหม่ที่ออกแล้ว หรือ "" (server.py ใช้แจ้งคนที่เปิดค้างไว้)"""
+    try:
+        if (ROOT / ".git").exists():
+            return ""
+        tag = latest()["tag_name"].lstrip("v")
+        return tag if version(tag) > version((APP / "VERSION").read_text("utf-8")) else ""
+    except Exception:  # noqa: BLE001  ไม่มีเน็ตก็แค่ยังไม่รู้
+        return ""
+
+
+def update(asked=False):
+    """คืน True เมื่อสลับเป็นรุ่นใหม่แล้ว  asked = ผู้ใช้กดเอง ทำแม้ปิดอัปเดตอัตโนมัติไว้"""
+    if (ROOT / ".git").exists() or not asked and settings().get("auto_update") is False:
         return False
     now = (APP / "VERSION").read_text("utf-8").strip()
     new, old = ROOT / "app.new", ROOT / "app.old"
     try:
-        api = os.environ.get("ATV_RELEASE_API") or f"https://api.github.com/repos/{CONFIG['repo']}/releases/latest"
-        rel = json.loads(fetch(api, 5, 2_000_000))
+        rel = latest()
         if version(rel["tag_name"]) <= version(now):
             return False
         asset = next(a for a in rel["assets"] if a["name"] == "app.zip")
@@ -178,12 +201,22 @@ def ours(port):
     import socket
     with socket.socket() as s:
         s.settimeout(1)
-        if s.connect_ex(("127.0.0.1", port)):
-            return ""
+        free = s.connect_ex(("127.0.0.1", port)) != 0
+    if free:
+        with socket.socket() as s:  # Windows จองพอร์ตบางช่วงไว้ ดูเหมือนว่างแต่เปิดไม่ได้
+            if sys.platform == "win32":
+                s.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+            else:
+                s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            try:
+                s.bind(("127.0.0.1", port))
+                return ""
+            except OSError:
+                return "other"
     try:
         with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/setup", timeout=10) as r:
             return "app" if json.load(r).get("app") == "any-tradingview" else "other"
-    except (OSError, ValueError, AttributeError):
+    except (OSError, ValueError, AttributeError, http.client.HTTPException):
         return "other"
 
 
@@ -193,15 +226,7 @@ def main():
     args = sys.argv[1:]
     if "--shortcut" in args:
         return shortcut() if install(APP) else 1
-    if "--updated" in args:
-        args.remove("--updated")
-    elif not {"--no-update", "--selftest", "--check"} & set(args) and update():
-        say("อัปเดตเสร็จแล้ว")
-        return subprocess.run([sys.executable, "-X", "utf8", str(APP / "boot.py"), "--updated", *args]).returncode
-    args = [a for a in args if a != "--no-update"]
-    if not install(APP):
-        say("\nลงส่วนประกอบไม่สำเร็จ ตรวจอินเทอร์เน็ตแล้วเปิดใหม่อีกครั้ง")
-        return 1
+    # หาตัวที่เปิดค้างอยู่ก่อนอัปเดต ไม่งั้นจะสลับไฟล์ใต้โปรแกรมที่กำลังรัน
     if not {"--port", "--selftest", "--check"} & set(args):
         for port in range(CONFIG["port"], CONFIG["port"] + 10):
             state = ours(port)
@@ -213,15 +238,44 @@ def main():
             if not state:
                 args += ["--port", str(port)]
                 break
+    asked = "--asked" in args
+    if "--updated" in args:
+        args.remove("--updated")
+    elif not {"--no-update", "--selftest", "--check"} & set(args) and update(asked):
+        say("อัปเดตเสร็จแล้ว")
+        return again("--updated", *args)
+    args = [a for a in args if a not in ("--no-update", "--asked")]
+    if not install(APP):
+        say("\nลงส่วนประกอบไม่สำเร็จ ตรวจอินเทอร์เน็ตแล้วเปิดใหม่อีกครั้ง")
+        return 1
     if "--selftest" not in args:
         say("\n  Any TradingView " + (APP / "VERSION").read_text("utf-8").strip())
         say("  หน้ากราฟจะเปิดใน browser เอง")
         say("  เปิดหน้าต่างนี้ค้างไว้ระหว่างใช้  ปิดหน้าต่างนี้ = ปิดโปรแกรม\n")
     try:
-        return subprocess.run([sys.executable, "-X", "utf8", str(APP / "server.py"), *args]).returncode
+        code = subprocess.run([sys.executable, "-X", "utf8", str(APP / "server.py"), *args], env={**os.environ, "ATV_BOOT": "1"}).returncode
     except KeyboardInterrupt:
         return 0
+    if code == RESTART:
+        say("\nกำลังอัปเดต ...")
+        return again("--asked", *dict.fromkeys([*args, "--no-browser"]))  # หน้าเดิมใน browser รออยู่แล้ว
+    return code
+
+
+def again(*args):
+    return subprocess.run([sys.executable, "-X", "utf8", str(APP / "boot.py"), *args]).returncode
+
+
+def alarm():
+    """ไอคอนเปิดหน้าต่างแบบย่อไว้ ผู้ใช้จึงไม่เห็นข้อความผิดพลาดในนั้น"""
+    import ctypes
+    ctypes.windll.user32.MessageBoxW(None, "เปิด Any TradingView ไม่สำเร็จ\n\nดูสาเหตุในหน้าต่างดำที่ย่ออยู่บนแถบงาน แล้วลองเปิดใหม่อีกครั้ง\n"
+                                     f"ถ้ายังไม่ได้ ถ่ายรูปหน้าต่างนั้นแล้วแจ้งที่ github.com/{CONFIG['repo']}/issues", "Any TradingView", 0x10 | 0x10000)
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    result = main()
+    # 0xC000013A = ผู้ใช้ปิดหน้าต่างเอง
+    if result not in (0, None, 0xC000013A) and sys.platform == "win32" and not {"--no-browser", "--updated", "--asked", "--selftest", "--check", "--shortcut"} & set(sys.argv):
+        alarm()
+    sys.exit(result)

@@ -86,3 +86,45 @@ def test_keeps_old_version(world, case):
         state["tag"] = "v0.0.1"
     assert "RESULT False" in run()
     assert (home / "app/leftover.txt").exists() and not (home / "app.new").exists() and not (home.parent / "evil.txt").exists()
+
+
+def test_restart_button_installs_the_new_version(world, tmp_path):
+    """ทั้งวงจรจริง: เปิดโปรแกรม -> กดอัปเดต -> กลับมาที่พอร์ตเดิมเป็นรุ่นใหม่ แม้ปิดอัปเดตอัตโนมัติไว้"""
+    import socket
+    import time
+    import urllib.request
+    home, state, run = world
+    boot = home / "app/boot.py"
+    boot.write_bytes(boot.read_bytes().replace(b"def install(app):", b"def install(app):\n    return True\n\n\ndef install_(app):"))
+    state["zip"] = pack(home / "app", {"app/VERSION": b"9.0.0"})
+    (home / "data").mkdir()
+    (home / "data/settings.json").write_text('{"auto_update": false}', "utf-8")
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+    url = f"http://127.0.0.1:{port}"
+    api = [c.cell_contents for c in run.__closure__ if hasattr(c.cell_contents, "server_port")][0].server_port
+    posix = {} if sys.platform == "win32" else {"start_new_session": True}
+    p = subprocess.Popen([sys.executable, "-X", "utf8", str(boot), "--no-browser", "--port", str(port)], cwd=tmp_path, stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT,
+                         env={**os.environ, "ATV_RELEASE_API": f"http://127.0.0.1:{api}/latest"}, **posix)
+
+    def version(want, seconds=60):
+        end = time.time() + seconds
+        while time.time() < end:
+            try:
+                got = json.loads(urllib.request.urlopen(url + "/api/setup", timeout=2).read())["version"]
+                if got == want:
+                    return True
+            except OSError:
+                pass
+            time.sleep(.2)
+        return False
+    try:
+        assert version((ROOT / "app/VERSION").read_text("utf-8").strip())
+        urllib.request.urlopen(urllib.request.Request(url + "/api/restart", b"", {"origin": url, "x-chart": "1"}), timeout=5)
+        assert version("9.0.0")
+    finally:
+        if sys.platform == "win32":
+            subprocess.run(["taskkill", "/T", "/F", "/PID", str(p.pid)], capture_output=True)
+        else:
+            os.killpg(p.pid, 15)

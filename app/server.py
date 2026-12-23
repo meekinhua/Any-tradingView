@@ -2,8 +2,10 @@
 import argparse
 import asyncio
 import json
+import os
 import sys
 import threading
+import traceback
 import webbrowser
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -17,15 +19,17 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
+import boot
 import setup
 from vault import Vault
 from marks import Marks
-from providers import TIMEFRAMES, DemoProvider, MT5Provider, ProviderError
+from providers import TIMEFRAMES, DemoProvider, MT5Provider, Offline, ProviderError
 from sources import builtin, load_custom
 from trading import MT5Broker, PaperBroker, TradeError
 
 STATIC = Path(__file__).parent / "static"
 MAX_WATCH = 60
+RESTART = boot.RESTART
 
 
 class FreshStatic(StaticFiles):
@@ -113,6 +117,7 @@ class Hub:
         self.data, self.lock = data, threading.Lock()
         self.custom, self.errors = load_custom(custom / "sources") if custom else ({}, [])
         self.builtin, self.vault = builtin(), Vault(data)
+        self.trouble, self.again = "", None  # แหล่งที่เลือกไว้ต่อไม่ได้ตอนเปิดโปรแกรม: เหตุผล, (ชื่อ, path) ที่จะลองใหม่เอง
         self.use(provider, paper)
 
     def use(self, provider, paper=None):
@@ -145,35 +150,52 @@ class Hub:
         """ตอนเปิดโปรแกรม: ใช้แหล่งที่เลือกไว้ ต่อไม่ได้ก็เปิดหน้าเว็บให้แก้ได้"""
         try:
             self.use(self.make(name, mt5_path))
+            self.trouble, self.again = "", None
+            return True
         except Exception as e:  # noqa: BLE001
             print(e, file=sys.stderr)
-            self.errors.append(str(e) if isinstance(e, ProviderError) else f"{name}: {type(e).__name__}: {e}")
+            self.trouble = str(e) if isinstance(e, ProviderError) else f"{name}: {type(e).__name__}: {e}"
+            self.again = (name, mt5_path) if isinstance(e, Offline) else None  # รหัสผิดหรือโค้ดพัง ลองซ้ำก็ไม่หาย
+            return False
+
+    def retry(self):
+        with self.lock:
+            return bool(self.again) and self.start(*self.again)
 
     def switch(self, name, mt5_path=None, login=None):
         """ลองต่อให้ได้ก่อน ต่อไม่ได้ = ใช้แหล่งเดิมต่อ"""
         with self.lock:
             old = self.provider
             same = name == "mt5" == old.name and (mt5_path or None) == old.path
-            new = old if same else None
+            new, parked = old if same else None, False
             try:
                 if not same:
                     if name == "mt5" and old.name == "mt5":
                         old.close()  # library ของ MT5 ต่อได้ทีละตัว
+                        parked = True
                     new = self.make(name, mt5_path, login)
                 st = new.status()
                 if not st["connected"]:
                     raise ProviderError("MT5 เปิดอยู่แต่ยังไม่ออนไลน์ ล็อกอินบัญชีใน MT5 ก่อน (เมนู File > Login to Trade Account)")
                 if not new.symbols():
                     raise ProviderError("ต่อได้แล้วแต่ยังไม่มีรายชื่อ symbol ลองอีกครั้ง")
-            except NotImplementedError as e:
-                raise ProviderError(f"แหล่งราคา {name} ยังเขียนไม่ครบ ต้องมี symbols, bars, quote") from e
-            except ProviderError:
-                raise
             except Exception as e:  # noqa: BLE001  โค้ดใน custom/ พังได้ทุกแบบ
+                if new is not None and new is not old:
+                    try:
+                        new.close()
+                    except Exception:  # noqa: BLE001
+                        pass
+                if parked:
+                    old.reopen()
+                if isinstance(e, ProviderError):
+                    raise
+                if isinstance(e, NotImplementedError):
+                    raise ProviderError(f"แหล่งราคา {name} ยังเขียนไม่ครบ ต้องมี symbols, bars, quote") from e
                 raise ProviderError(f"{type(e).__name__}: {e}") from e
+            self.trouble, self.again = "", None
             if not same:
                 self.use(new)
-                if name != "mt5":
+                if not parked:
                     old.close()
             cls = self.builtin.get(name) or self.custom.get(name)
             if cls and cls.fields:  # เก็บเมื่อล็อกอินผ่านแล้วเท่านั้น
@@ -190,7 +212,7 @@ class Hub:
         for own, kinds in ((False, kinds), (True, self.custom)):
             for n, c in kinds.items():
                 have = self.vault.get(n) if c.fields else {}
-                out.append({"name": n, "label": c.label or n, "desc": c.desc, "custom": own, "signup": c.signup,
+                out.append({"name": n, "label": c.label or n, "desc": c.desc, "custom": own, "signup": c.signup, "steps": [list(x) for x in c.steps],
                             "fields": [{**f, "saved": bool(have.get(f["key"]))} for f in c.fields]})
         demo = {"name": "demo", "label": "ราคาจำลอง", "desc": "ราคาปลอม ไว้ลองกดเล่น", "custom": False}
         at = next((i for i, x in enumerate(out) if x["custom"]), len(out))
@@ -218,12 +240,26 @@ def create_app(provider, interval=0.4, paper=None, marks=None, data=None, custom
                 except Exception as e:  # noqa: BLE001  รอบเดียวพลาดไม่ให้หยุดเฝ้า
                     print(f"[paper] {e}", file=sys.stderr)
                 await asyncio.sleep(.5)
-        task = asyncio.create_task(watch())
+
+        async def recover():  # เปิดโปรแกรมก่อนเน็ตมา: ต่อแหล่งที่เลือกไว้ให้เอง
+            wait = 10
+            while hub.again:
+                await asyncio.sleep(wait)
+                await asyncio.to_thread(hub.retry)
+                wait = min(wait * 2, 300)
+
+        async def news():  # เปิดค้างไว้หลายวันก็รู้ว่ามีรุ่นใหม่ ผู้ใช้เป็นคนกดเอง
+            await asyncio.sleep(20)
+            while True:
+                app.state.latest = await asyncio.to_thread(boot.newer)
+                await asyncio.sleep(3 * 3600)
+        tasks = [asyncio.create_task(x()) for x in ((watch, recover, news) if data and os.environ.get("ATV_BOOT") else (watch, recover))]
         yield
-        task.cancel()
+        for t in tasks:
+            t.cancel()
 
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None, lifespan=life)
-    app.state.hub = hub
+    app.state.hub, app.state.latest, app.state.restart = hub, "", None
     # รับเฉพาะเครื่องตัวเอง กันเว็บอื่นแอบเรียกผ่าน DNS rebinding
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=["localhost", "127.0.0.1"])
 
@@ -234,6 +270,13 @@ def create_app(provider, interval=0.4, paper=None, marks=None, data=None, custom
             raise HTTPException(503, str(e)) from e
         except TradeError as e:
             raise HTTPException(400, str(e)) from e
+        except HTTPException:
+            raise
+        except ValueError:
+            raise
+        except Exception as e:  # noqa: BLE001  แหล่งราคาที่ต่อเองพังได้ทุกแบบ
+            traceback.print_exc()
+            raise HTTPException(503, f"แหล่งราคาทำงานผิดพลาด ({type(e).__name__}: {e})") from e
 
     @app.get("/api/status")
     async def status():
@@ -310,7 +353,7 @@ def create_app(provider, interval=0.4, paper=None, marks=None, data=None, custom
         return {"app": "any-tradingview", "version": setup.VERSION, "repo": setup.CONFIG["repo"], "link": setup.CONFIG["exness_link"],
                 "source": saved["source"], "using": hub.provider.name, "autoUpdate": saved["auto_update"], "saved": bool(data), "sources": hub.list(),
                 "mt5Path": saved["mt5_path"], "mt5": await asyncio.to_thread(setup.find_mt5),
-                "errors": hub.errors, "updated": setup.pop_update_note() if data else None}
+                "errors": hub.errors, "trouble": hub.trouble, "updated": setup.pop_update_note() if data else None}
 
     @app.post("/api/source", dependencies=[Depends(same_site)])
     async def source(p: Pick):
@@ -327,6 +370,14 @@ def create_app(provider, interval=0.4, paper=None, marks=None, data=None, custom
     async def options(o: Options):
         if data:
             setup.write_settings(auto_update=o.auto_update)
+        return {}
+
+    @app.post("/api/restart", dependencies=[Depends(same_site)])
+    async def restart():
+        """ผู้ใช้กดอัปเดต: จบด้วยรหัสนี้ boot.py จะอัปเดตแล้วเปิดให้ใหม่ที่พอร์ตเดิม"""
+        if not app.state.restart:
+            raise HTTPException(400, "ปิดหน้าต่างโปรแกรม แล้วเปิดใหม่จากไอคอน")
+        asyncio.get_running_loop().call_later(.3, app.state.restart)
         return {}
 
     @app.get("/custom/list.js")
@@ -370,13 +421,16 @@ def create_app(provider, interval=0.4, paper=None, marks=None, data=None, custom
                     bars = provider.bars(symbol, tf, 2)
             except ProviderError as e:
                 error = str(e)
+            except Exception as e:  # noqa: BLE001  แหล่งราคาที่ต่อเองพังได้ทุกแบบ
+                error = f"แหล่งราคาทำงานผิดพลาด ({type(e).__name__}: {e})"
             for s in watch:
                 try:
                     quotes.append(provider.quote(s))
-                except ProviderError:
+                except Exception:  # noqa: BLE001
                     pass  # symbol เดียวเสียไม่ให้ทั้งรายการพัง
             return {"symbol": symbol, "tf": tf, "bars": bars, "quotes": quotes,
-                    "offset": provider.offset, "late": getattr(provider, "late", ""), "error": error}
+                    "offset": provider.offset, "late": getattr(provider, "late", ""), "error": error,
+                    "source": provider.name, "trouble": hub.trouble, "latest": app.state.latest}
 
         async def reader():
             while True:
@@ -476,7 +530,19 @@ def main():
         t = threading.Timer(1.5, webbrowser.open, [url])
         t.daemon = True
         t.start()
-    uvicorn.run(app, host="127.0.0.1", port=a.port, log_level="warning")
+    server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=a.port, log_level="warning", timeout_graceful_shutdown=2))
+    wanted = []
+
+    def restart():
+        wanted.append(1)
+        server.should_exit = True
+    if os.environ.get("ATV_BOOT"):
+        app.state.restart = restart
+    server.run()
+    if wanted:
+        os._exit(RESTART)  # thread ของแหล่งราคาอาจค้างรอเน็ตอยู่ ไม่ต้องรอ
+    if not server.started:
+        sys.exit(1)
 
 
 if __name__ == "__main__":

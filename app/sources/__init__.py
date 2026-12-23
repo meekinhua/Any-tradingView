@@ -18,9 +18,9 @@ from pathlib import Path
 
 import numpy as np
 
-from providers import TIMEFRAMES, ProviderError
+from providers import TIMEFRAMES, Offline, ProviderError
 
-__all__ = ["Pipe", "Source", "ProviderError", "TIMEFRAMES", "load_custom"]
+__all__ = ["Pipe", "Source", "Offline", "ProviderError", "TIMEFRAMES", "load_custom"]
 
 
 def _tls():
@@ -43,10 +43,13 @@ class Source:
     #   secret = ซ่อนตัวอักษร, once = ถามทุกครั้ง ไม่เก็บ
     fields = []
     signup = ""      # ลิงก์ไปหน้าสมัคร/ขอ API key
+    steps = []       # วิธีขอกุญแจทีละขั้น [(หัวข้อ, คำอธิบาย, ข้อความลิงก์, ลิงก์ https)] ลิงก์เว้นว่างได้
     login = {}
+    retry = 10       # careful(): ต้นทางตอบผิดพลาด พักกี่วินาทีก่อนถามใหม่
 
     def __init__(self):
         self._cache, self._locks, self._guard = {}, {}, threading.Lock()
+        self.fails, self._nobars = {}, {}
 
     # ---------- 3 อย่างที่ต้องเขียนเอง ----------
     def symbols(self):
@@ -101,12 +104,34 @@ class Source:
         q = self.quote(symbol)
         rows, gap = [], q["ask"] - q["bid"]
         if end - since > 90_000:
-            for b in self.bars(symbol, "M1", min(5000, (end - since) // 60_000 + 2), end + 1):
+            tf, bars = self._past(symbol, since, end)
+            for b in bars:
+                if b["timestamp"] < since:
+                    continue  # แท่งที่เริ่มก่อนเปิดไม้: high/low อาจเกิดก่อนเข้า ห้ามนับ
                 path = [b["open"], b["low"], b["high"], b["close"]] if b["close"] >= b["open"] else [b["open"], b["high"], b["low"], b["close"]]
-                rows += [(b["timestamp"] + i * 15_000, p) for i, p in enumerate(path)]
-        rows = [r for r in rows if since < r[0] < end] + [(end, q["bid"])]
+                rows += [(b["timestamp"] + i * TIMEFRAMES[tf] * 250 + 1, p) for i, p in enumerate(path)]
+        rows = [r for r in rows if since < r[0] < end]
+        if self._now() - end < 90_000:  # ราคาตอนนี้ใช้ได้กับช่วงล่าสุดเท่านั้น ห้ามเอาไปต่อท้ายวันเก่า
+            rows.append((end, q["bid"]))
         t, bid = np.array([r[0] for r in rows], dtype=np.int64), np.array([r[1] for r in rows], dtype=float)
         return t, bid, bid + gap
+
+    def _past(self, symbol, since, end):
+        """แท่งละเอียดสุดที่ต้นทางมีให้ในช่วงนี้"""
+        error = None
+        for tf in ("M1", "M5", "M15", "M30", "H1"):
+            try:
+                bars = [b for b in self.bars(symbol, tf, min(5000, (end - since) // (TIMEFRAMES[tf] * 1000) + 2), end + 1) if b["timestamp"] + TIMEFRAMES[tf] * 1000 > since]
+            except Exception as e:  # noqa: BLE001  แหล่งที่ต่อเองอาจไม่มี TF นี้ และพังได้ทุกแบบ
+                error = e
+                continue
+            if bars:
+                self._nobars.pop(symbol, None)
+                return tf, bars
+        # ไม่มีเลยสักแท่งเพราะพลาด: อาจแค่เน็ตหลุด ลองซ้ำก่อน ถ้านานเกิน 5 นาทีใช้ราคาล่าสุดแทน ไม่งั้น SL/TP หยุดทำงานตลอดไป
+        if error and time.monotonic() - self._nobars.setdefault(symbol, time.monotonic()) < 300:
+            raise error if isinstance(error, ProviderError) else ProviderError(f"{type(error).__name__}: {error}")
+        return "M1", []
 
     def profit(self, symbol, side, volume, start, end):
         return (end - start) * (1 if side == "buy" else -1) * volume * self.size(symbol)
@@ -124,6 +149,21 @@ class Source:
             self._cache[key] = (time.monotonic(), value)
             return value
 
+    def careful(self, key, seconds, fn):
+        """เหมือน cached แต่ถ้าพลาด จะไม่ถามซ้ำรัวๆ ให้ต้นทางบล็อก"""
+        def run():
+            t, e = self.fails.get(key, (0, None))
+            if e and time.monotonic() - t < self.retry:
+                raise e
+            try:
+                value = fn()
+            except ProviderError as err:
+                self.fails[key] = (time.monotonic(), err)
+                raise
+            self.fails.pop(key, None)
+            return value
+        return self.cached(key, seconds, run)
+
     def get_json(self, url, params=None, headers=None, timeout=10):
         if params:
             url += "?" + urllib.parse.urlencode(params)
@@ -132,9 +172,14 @@ class Source:
             with urllib.request.urlopen(req, timeout=timeout, context=_tls()) as r:
                 return json.load(r)
         except urllib.error.HTTPError as e:
-            raise ProviderError(f"{self.label or self.name} ตอบกลับผิดปกติ (HTTP {e.code})") from e
+            who = self.label or self.name
+            if e.code in (418, 429):
+                raise Offline(f"{who}: ขอข้อมูลถี่เกินไป รอสักครู่แล้วจะต่อให้เอง") from e
+            if e.code in (403, 451):
+                raise ProviderError(f"{who} ไม่ให้บริการในประเทศนี้ กดปุ่ม แหล่งราคา เลือกแหล่งอื่น") from e
+            raise (Offline if e.code >= 500 else ProviderError)(f"{who} ตอบกลับผิดปกติ (HTTP {e.code})") from e
         except (OSError, ValueError) as e:
-            raise ProviderError(f"ต่อ {self.label or self.name} ไม่ได้ ตรวจอินเทอร์เน็ตแล้วลองใหม่") from e
+            raise Offline(f"ต่อ {self.label or self.name} ไม่ได้ ตรวจอินเทอร์เน็ตแล้วลองใหม่") from e
 
     @staticmethod
     def start(ms, tf):
@@ -161,8 +206,9 @@ class Source:
 
 class Pipe:
     """ท่อราคาสดผ่าน websocket: want() บอกว่าอยากได้อะไร ต่อใหม่ให้เองเมื่อหลุด ข้อความที่ได้ส่งเข้า take()
-    hello(รายการ) = ข้อความขอรับข้อมูลของต้นทางนั้น  ใช้เป็นต้นแบบของแหล่งแบบ streaming อื่นได้"""
-    def __init__(self, url, hello, take):
+    hello(รายการ) = ข้อความขอรับข้อมูลของต้นทางนั้น  fresh() = เพิ่งต่อใหม่ ให้ล้างราคาเก่าที่จำไว้  ใช้เป็นต้นแบบของแหล่งแบบ streaming อื่นได้"""
+    def __init__(self, url, hello, take, fresh=None):
+        self.fresh = fresh or (lambda: None)
         self.url, self.hello, self.take, self.items, self.lock = url, hello, take, set(), threading.Lock()
         self.ws, self.thread, self.seen, self.stop = None, None, 0.0, False
 
@@ -190,6 +236,7 @@ class Pipe:
             try:
                 with connect(self.url, ssl=_tls() if self.url.startswith("wss") else None, open_timeout=10) as ws:
                     with self.lock:
+                        self.fresh()
                         self.ws = ws
                         ws.send(self.hello(sorted(self.items)))
                     while not self.stop:
@@ -215,6 +262,14 @@ def builtin():
     return found
 
 
+def _shape(c):
+    """ตรวจสิ่งที่หน้าเว็บต้องใช้ก่อน เขียนผิดจะได้บอกตอนเปิด ไม่ใช่ทำหน้าเลือกแหล่งราคาพัง"""
+    if not all(isinstance(f, dict) and isinstance(f.get("key"), str) and isinstance(f.get("label"), str) for f in c.fields):
+        raise ValueError('fields ต้องเป็น [{"key": "...", "label": "..."}]')
+    if not all(isinstance(s, (list, tuple)) and 2 <= len(s) <= 4 and all(isinstance(x, str) for x in s) for s in c.steps):
+        raise ValueError("steps ต้องเป็น [(หัวข้อ, คำอธิบาย, ข้อความลิงก์, ลิงก์)]")
+
+
 def load_custom(folder):
     """อ่านทุกไฟล์ .py ใน custom/sources -> ({ชื่อ: class}, [ข้อผิดพลาด]) ไฟล์เดียวพังไม่ให้ทั้งโปรแกรมล้ม"""
     found, errors = {}, []
@@ -231,8 +286,9 @@ def load_custom(folder):
                 if isinstance(c, type) and issubclass(c, Source) and c is not Source and c.__module__ == mod_name:
                     if not c.name or c.name in found or c.name in ("mt5", "demo", *builtin()):
                         raise ValueError(f"name '{c.name}' ว่างหรือซ้ำ")
+                    _shape(c)
                     found[c.name] = c
-        except Exception as e:  # noqa: BLE001  โค้ดของผู้ใช้พังได้ทุกแบบ
+        except (Exception, SystemExit) as e:  # noqa: BLE001  โค้ดของผู้ใช้พังได้ทุกแบบ
             traceback.print_exc()
             errors.append(f"custom/sources/{path.name}: {type(e).__name__}: {e}")
     return found, errors

@@ -8,7 +8,8 @@ from fastapi.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 
 sys.path.insert(0, str(Path(__file__).parents[1] / "app"))
-from providers import DemoProvider, MT5Provider  # noqa: E402
+import providers  # noqa: E402
+from providers import DemoProvider, MT5Provider, ProviderError  # noqa: E402
 from server import check, create_app  # noqa: E402
 
 BASE = "http://127.0.0.1"
@@ -24,11 +25,14 @@ class FakeMT5(types.ModuleType):
 
     def __init__(self):
         super().__init__("MetaTrader5")
-        self.up, self.inits, self.tick_time = True, 0, NOW
+        self.up, self.inits, self.tick_time, self.running = True, 0, NOW, True
 
     def initialize(self, *a, **k):
         self.inits += 1
         return self.up
+
+    def shutdown(self):
+        pass
 
     def last_error(self):
         return (1, "Success") if self.up else (-10004, "No IPC connection")
@@ -60,6 +64,7 @@ class FakeMT5(types.ModuleType):
 def fake(monkeypatch):
     m = FakeMT5()
     monkeypatch.setitem(sys.modules, "MetaTrader5", m)
+    monkeypatch.setattr(providers, "mt5_running", lambda: m.running)
     return m
 
 
@@ -86,6 +91,30 @@ def test_mt5_reconnects(fake):
     fake.up = True
     assert c.get("/api/bars", params=q).status_code == 200
     assert fake.inits == 2
+
+
+def test_mt5_closed_by_user_is_not_opened_again(fake):
+    p = MT5Provider()
+    p.bars("XAUUSD.m", "H1", 5)
+    fake.up = fake.running = False
+    for _ in range(3):
+        with pytest.raises(ProviderError):
+            p.bars("XAUUSD.m", "H1", 5)
+    assert fake.inits == 1  # initialize เปิด MT5 ขึ้นมาเอง ห้ามเรียกตอนผู้ใช้ปิดไปแล้ว
+
+
+def test_failed_switch_returns_to_the_first_mt5(fake, tmp_path):
+    app = create_app(MT5Provider("a"), interval=.01, data=tmp_path)
+    hub, first, make = app.state.hub, app.state.hub.provider, app.state.hub.make
+
+    def other(name, path=None, login=None):
+        fake.up = False
+        return make(name, path, login)
+    hub.make = other
+    with pytest.raises(ProviderError):
+        hub.switch("mt5", "b")
+    fake.up = True
+    assert hub.provider is first and len(first.bars("XAUUSD.m", "H1", 5)) == 5
 
 
 def test_bad_input(fake):

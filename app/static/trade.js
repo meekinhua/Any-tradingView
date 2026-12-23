@@ -28,7 +28,7 @@ const TRADE = (() => {
       const j = await r.json().catch(() => ({}));
       if (!r.ok) throw new Error(typeof j.detail === 'string' ? j.detail : 'ค่าที่ใส่ไม่ถูกต้อง');
       return j;
-    } catch (e) { toast(e instanceof TypeError ? 'ต่อเซิร์ฟเวอร์ไม่ได้ ไม่รู้ผลของคำสั่ง ดูรายการไม้ก่อนกดซ้ำ' : e.message, true); return false; }
+    } catch (e) { toast(e instanceof TypeError ? 'โปรแกรมไม่ตอบ ไม่รู้ผลของคำสั่ง ดูรายการไม้ก่อนกดซ้ำ' : e.message, true); return false; }
     finally { busy = false; document.body.classList.remove('sending'); await poll(); }
   }
   async function poll() {
@@ -53,16 +53,18 @@ const TRADE = (() => {
 
   /* ---------- ปุ่มขาย/ซื้อบนกราฟ ---------- */
   const lot = () => T.lots[state.symbol] ?? specs[state.symbol]?.start ?? specs[state.symbol]?.min ?? .01;
-  function setLot(v) {
+  function setLot(v, typed) {
     const s = specs[state.symbol]; if (!s || !Number.isFinite(v)) return fixLot();
+    if (typed && (v > s.max || v < s.min)) toast(`${state.symbol} ใส่ได้ ${lotText(s.min)} ถึง ${lotText(s.max)} lot จึงปรับให้`, true);
     T.lots[state.symbol] = +Math.min(s.max, Math.max(s.min, Math.round(v / s.step) * s.step)).toFixed(8); save(); fixLot(); showDraft();
   }
+  const readLot = t => parseFloat(/^\s*0,/.test(t) ? t.replace(',', '.') : t.replace(/,(?=\d{3}(?!\d))/g, '').replace(',', '.')); // 1,000 = หนึ่งพัน แต่ 0,01 = 0.01
   const fixLot = () => { for (const i of [$('lot'), $('tLot')]) if (document.activeElement !== i) i.value = lotText(lot()); };
   function tick() {
     const k = q(), s = state.symbol;
     $('sellBtn').lastChild.textContent = fmt(k?.bid, s); $('buyBtn').lastChild.textContent = fmt(k?.ask, s);
     $('spread').textContent = k ? `ห่าง ${(k.ask - k.bid).toFixed(digits(s))}` : '';
-    $('sellBtn').disabled = $('buyBtn').disabled = !k?.bid || !ready;
+    $('sellBtn').disabled = $('buyBtn').disabled = !k?.bid || !ready || sock?.readyState !== 1; // หลุดการเชื่อมต่อ ราคาบนปุ่มเก่าแล้ว
     if (draft && draft.symbol !== s) closeTicket();
     if (draft) showDraft();
   }
@@ -89,6 +91,7 @@ const TRADE = (() => {
   function problem() {
     const { side, price, sl, tp } = draft, k = q(), b = price ?? k.bid, a = price ?? k.ask, s = specs[draft.symbol];
     if (!snap) return 'กำลังโหลดพอร์ต';
+    if (sock?.readyState !== 1) return 'หลุดการเชื่อมต่อ รอสักครู่';
     if (!snap.ready) return snap.reason;
     if (!s) return 'กำลังโหลดข้อมูล symbol';
     if ([price, sl, tp].some(v => v != null && !(v > 0))) return 'ใส่ราคาเป็นตัวเลขมากกว่า 0';
@@ -109,6 +112,7 @@ const TRADE = (() => {
     const loss = sl != null ? gain(symbol, side, v, at, sl) : null, win = tp != null ? gain(symbol, side, v, at, tp) : null, eq = snap?.equity;
     $('tSlSum').textContent = loss == null ? '' : money(loss, true); $('tTpSum').textContent = win == null ? '' : money(win, true);
     $('tRisk').textContent = loss == null ? 'ไม่มี SL: ขาดทุนได้ไม่จำกัด' : `เสี่ยง ${eq > 0 ? (Math.abs(loss) / eq * 100).toFixed(2) : '–'}% ของพอร์ต${win > 0 && loss < 0 ? ` · ได้ต่อเสีย ${(win / -loss).toFixed(2)}` : ''}`;
+    const far = 10 ** Math.floor(Math.log10(at / 1000)), each = gain(symbol, 'buy', v, at, at + far); $('tUnit').textContent = each ? `ราคาขยับ ${+far.toFixed(10)} = ได้หรือเสีย ${money(each)}` : '';
     $('tCalc').disabled = !(loss < 0 && eq > 0); const bad = problem();
     $('tErr').textContent = bad; $('tGo').disabled = !!bad || busy;
     $('tGo').textContent = `${price != null ? 'ตั้งรอ' : ''}${SIDE[side]} ${lotText(v)} lot${price != null ? ` ที่ ${fmt(price, symbol)}` : ' ทันที'}`;
@@ -235,7 +239,7 @@ const TRADE = (() => {
   }
   function renderBody() {
     const box = $('dockBody'); box.hidden = $('dockGrip').hidden = $('dockTabs').hidden = !T.open; if (!T.open) return;
-    box.style.height = Math.min(T.height, innerHeight * .6) + 'px';
+    box.style.height = Math.min(T.height, innerHeight * .6, Math.max(72, $('stage').clientHeight + box.offsetHeight - 150)) + 'px'; // จอเตี้ย: กราฟต้องเหลือ
     if (!snap) return box.replaceChildren(el('div', { className: 'empty', textContent: 'กำลังโหลด…' }));
     if (T.tab === 'pos') box.replaceChildren(table(['Symbol', 'ฝั่ง', 'Lot', 'ราคาเข้า', 'ราคาตอนนี้', 'SL', 'TP', 'กำไร', 'เปิดเมื่อ', ''], snap.positions.map(p => row(p.symbol, sideCell(p.side), cell(lotText(p.volume)), cell(fmt(p.open, p.symbol)), cell(fmt(p.price, p.symbol)), cell(fmt(p.sl, p.symbol)), cell(fmt(p.tp, p.symbol)), cell(money(p.profit, true), color(p.profit)), cell(when(p.openTime)), xBtn(p, 'ปิดไม้'))), 'ยังไม่มีไม้ที่เปิด กด ขาย หรือ ซื้อ บนกราฟเพื่อเริ่ม'));
     else if (T.tab === 'ord') box.replaceChildren(table(['Symbol', 'ฝั่ง', 'ชนิด', 'Lot', 'ราคาที่รอ', 'SL', 'TP', 'ตั้งเมื่อ', ''], snap.orders.map(o => row(o.symbol, sideCell(o.side), cell(o.type === 'limit' ? 'Limit' : 'Stop'), cell(lotText(o.volume)), cell(fmt(o.price, o.symbol)), cell(fmt(o.sl, o.symbol)), cell(fmt(o.tp, o.symbol)), cell(when(o.time)), xBtn(o, 'ยกเลิก'))), 'ไม่มีคำสั่งที่รอเข้า'));
@@ -274,10 +278,10 @@ const TRADE = (() => {
   }
   let kept = null; // ความสูงช่อง indicator ก่อนกางพอร์ต
   function fitPanes() { // กางพอร์ต: ช่อง indicator หดให้กราฟราคาเหลืออย่างน้อยครึ่งหนึ่ง, ย่อพอร์ต: คืนขนาดเดิม
-    if (maxed) return; const ids = subPanes(), set = (id, h) => chart.setPaneOptions({ id, height: h });
-    if (!T.open) { chart.resize(); if (kept) for (const id of ids) if (kept[id]) set(id, kept[id]); kept = null; return; }
+    if (maxed) return; const ids = subPanes(), set = (id, h) => chart.setPaneOptions({ id, height: h }), low = $('chart').clientHeight < 420; // จอเตี้ย เช่น มือถือแนวนอน
+    if (!T.open && !low) { chart.resize(); if (kept) for (const id of ids) if (kept[id]) set(id, kept[id]); kept = null; return; }
     const now = kept ?? Object.fromEntries(ids.map(id => [id, chart.getSize(id).height])), base = id => now[id] ?? chart.getSize(id).height;
-    const total = ids.reduce((s, id) => s + base(id), 0), room = ($('chart').clientHeight - chart.getSize('x_axis_pane').height) / 2;
+    const total = ids.reduce((s, id) => s + base(id), 0), room = ($('chart').clientHeight - chart.getSize('x_axis_pane').height) * (low ? .35 : .5);
     if (total > room) { kept = now; for (const id of ids) set(id, Math.max(30, Math.floor(base(id) * room / total))); } else if (kept) { chart.resize(); for (const id of ids) set(id, base(id)); }
     chart.resize();
   }
@@ -285,7 +289,7 @@ const TRADE = (() => {
 
   function bindTrade() {
     $('sellBtn').onclick = e => { openTicket('sell'); e.currentTarget.blur(); }; $('buyBtn').onclick = e => { openTicket('buy'); e.currentTarget.blur(); };
-    for (const id of ['lot', 'tLot']) { $(id).onchange = e => { setLot(parseFloat(e.target.value.replace(',', '.'))); e.target.value = lotText(lot()); }; $(id).onkeydown = e => { if (e.key === 'Enter') e.target.blur(); }; }
+    for (const id of ['lot', 'tLot']) { $(id).onchange = e => { setLot(readLot(e.target.value), true); e.target.value = lotText(lot()); }; $(id).onkeydown = e => { if (e.key === 'Enter') e.target.blur(); }; }
     document.querySelectorAll('[data-lot]').forEach(b => { b.onclick = () => { setLot(lot() + b.dataset.lot * (specs[state.symbol]?.step ?? .01)); }; });
     for (const b of $('tSide').children) b.onclick = () => flip(b.value);
     for (const b of $('tType').children) b.onclick = () => { // เริ่มราคารอที่ห่างออกไปครึ่งระยะ SL ฝั่งที่ได้ราคาดีกว่า
@@ -311,5 +315,5 @@ const TRADE = (() => {
     }, true);
     setInterval(() => { if (!document.hidden && !busy) poll(); }, 1000);
   }
-  return { init(p) { provider = p; if (p !== 'mt5') T.mode = 'paper'; bindTrade(); render(); renderBody(); if (T.open) fitPanes(); tick(); poll(); }, tick, get draft() { return draft; }, get snap() { return snap; }, get hist() { return hist; }, get specs() { return specs; }, lines };
+  return { init(p) { provider = p; if (p !== 'mt5') T.mode = 'paper'; bindTrade(); render(); renderBody(); fitPanes(); tick(); poll(); }, tick, fit: fitPanes, get draft() { return draft; }, get snap() { return snap; }, get hist() { return hist; }, get specs() { return specs; }, lines };
 })();

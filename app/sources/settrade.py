@@ -18,7 +18,7 @@ import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 
-from providers import TIMEFRAMES, ProviderError
+from providers import TIMEFRAMES, Offline, ProviderError
 from sources import _tls
 from sources._thai import STOCKS, Thai
 
@@ -83,7 +83,9 @@ def contracts(base, today=None):
 class Settrade(Thai):
     name, label = "settrade", "หุ้นไทย TFEX ราคาจริง (Settrade)"
     desc = "ทดลอง: ยังไม่มีใครยืนยันกับระบบจริง · ต้องมีบัญชีโบรกเกอร์ไทยที่รองรับ แล้วสร้างกุญแจเองในหน้า Streaming ใช้ดูราคาอย่างเดียว ไม่ส่งคำสั่งซื้อขาย · กุญแจ 1 ชุดใช้ได้ทีละโปรแกรม ถ้ามีบอตใช้กุญแจนี้อยู่ บอตจะหลุด"
-    signup = "https://developer.settrade.com/open-api/document/broker-list"
+    steps = [("เช็กว่าโบรกเกอร์ของคุณรองรับ", "ต้องมีบัญชีหุ้นหรือ TFEX กับโบรกเกอร์ในรายชื่อก่อน บางรายให้ราคาเฉพาะ TFEX", "ดูรายชื่อโบรกเกอร์", "https://developer.settrade.com/open-api/document/broker-list"),
+             ("ล็อกอิน Streaming แล้วสร้างกุญแจ", "เข้าเมนู More > API Key Management แล้วกด Generate จด App Secret ไว้ทันที เพราะโชว์ครั้งเดียว", "เปิด Streaming", "https://streaming.settrade.com"),
+             ("เอากุญแจมาใส่ที่นี่", "ใส่กุญแจที่เพิ่งสร้าง ไม่ใช่ชื่อผู้ใช้หรือรหัสผ่าน Streaming", "", "")]
     fields = [{"key": "app_id", "label": "App ID"}, {"key": "secret", "label": "App Secret", "secret": True}, {"key": "app_code", "label": "App Code", "hint": "ตามที่หน้าสร้างกุญแจบอก"},
               {"key": "broker", "label": "Broker ID", "hint": "เลข 3 ตัวของโบรกเกอร์ เช่น 023"}, {"key": "more", "label": "ชื่อที่อยากเพิ่ม คั่นด้วย ,", "optional": True}]
     hosts = {"prod": ("https://open-api.settrade.com", "https://marketapi.settrade.com"), "test": ("https://open-api-test.settrade.com", "https://marketapi-test.settrade.com")}
@@ -135,7 +137,7 @@ class Settrade(Thai):
                 d = {}
             return e.code, d if isinstance(d, dict) else {}
         except (OSError, ValueError) as e:
-            raise ProviderError("ต่อ Settrade ไม่ได้ ตรวจอินเทอร์เน็ตแล้วลองใหม่") from e
+            raise Offline("ต่อ Settrade ไม่ได้ ตรวจอินเทอร์เน็ตแล้วลองใหม่") from e
 
     @staticmethod
     def _why(status, d):
@@ -151,6 +153,8 @@ class Settrade(Thai):
         ts = str(int(time.time() * 1000))
         status, d = self._send(f"{self.api}/api/oam/v1/{self.broker}/broker-apps/{self.code}/login",
                                {"apiKey": self.app, "params": "", "signature": sign(self.key, f"{self.app}..{ts}"), "timestamp": ts})
+        if status == 429 or status >= 500:
+            raise Offline(f"Settrade ขัดข้องชั่วคราว: {self._why(status, d)}")
         if status != 200:
             raise ProviderError(f"ล็อกอิน Settrade ไม่ผ่าน: {self._why(status, d)}")
         self._keep(d)
@@ -178,9 +182,10 @@ class Settrade(Thai):
             if self.since < reset.timestamp():
                 try:
                     return self._login()
+                except Offline:
+                    raise  # ระบบเขาเพิ่งกลับมา รอบหน้าลองใหม่
                 except ProviderError as e:
-                    if "ไม่ผ่าน" in str(e):
-                        self.lost = str(e)
+                    self.lost = str(e)
                     raise
             self.lost = "Settrade ตัดการเชื่อมต่อ มักเกิดจากมีโปรแกรมอื่นล็อกอินด้วยกุญแจเดียวกัน จะใช้ต่อที่นี่ให้กดปุ่ม แหล่งราคา เลือก Settrade แล้วล็อกอินใหม่"
             raise ProviderError(self.lost)

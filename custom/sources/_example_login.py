@@ -14,6 +14,7 @@ STREAM = "wss://stream.example.com/v1"
 class ExampleLogin(Source):
     name, label, desc = "example", "ตัวอย่างแบบล็อกอิน", "ต้องมีบัญชีของผู้ให้บริการนี้"
     signup = ""                            # ลิงก์สมัคร ถ้ามี
+    # steps = [("ล็อกอินเว็บโบรก", "เข้าเมนู API แล้วกดสร้างกุญแจ", "เปิดเว็บ", "https://...")]  # วิธีขอกุญแจทีละขั้น ถ้ามี
     money = "USD"
     # แก้ตรงนี้ 2: ช่องที่ต้องกรอก  secret = ปิดตัวอักษร, once = ถามทุกครั้งไม่บันทึก (เช่น OTP), optional = เว้นว่างได้
     fields = [

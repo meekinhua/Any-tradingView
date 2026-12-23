@@ -3,17 +3,20 @@
 ทั้งสองตัวมีคำสั่งเหมือนกัน: snapshot, history, order, modify, close
 MT5Broker ตรวจบัญชีทุกครั้งก่อนส่ง บัญชีเงินจริงส่งไม่ได้
 """
+import copy
 import json
 import os
+import sys
 import threading
 import time
+from contextlib import contextmanager
 from pathlib import Path
 
 import numpy as np
 
 from providers import ProviderError
 
-DAY = 86_400_000
+DAY, HOUR = 86_400_000, 3_600_000
 
 
 class TradeError(Exception):
@@ -59,6 +62,7 @@ class PaperBroker:
 
     def __init__(self, provider, path=None):
         self.p, self.path, self.lock = provider, Path(path) if path else None, threading.RLock()
+        self.unsaved = False
         self.d = {"start": self.START, "balance": self.START, "next": 1, "positions": [], "orders": [], "history": []}
         if self.path and self.path.exists():
             try:
@@ -80,6 +84,20 @@ class PaperBroker:
                 if i == 4:
                     raise
                 time.sleep(.05)
+
+    @contextmanager
+    def _change(self):
+        """คำสั่งของผู้ใช้: เก็บลงไฟล์ไม่ได้ = ถือว่าไม่ได้ทำ จะได้ไม่มีไม้ที่ผู้ใช้คิดว่าเปิดไม่สำเร็จ"""
+        before = copy.deepcopy(self.d)
+        try:
+            yield
+            self._save()
+        except OSError as e:
+            self.d = before
+            raise TradeError("บันทึกพอร์ตจำลองไม่ได้ คำสั่งนี้ยังไม่ได้ทำ ดูว่าดิสก์เต็มหรือโปรแกรมสแกนไวรัสกันโฟลเดอร์ data ไว้หรือไม่") from e
+        except BaseException:
+            self.d = before
+            raise
 
     def _new_id(self):
         self.d["next"] += 1
@@ -142,12 +160,15 @@ class PaperBroker:
 
     def _sync(self, symbol):
         """ตามราคาให้ถึง tick ล่าสุด"""
-        mine = [x["seen"] for x in [*self.d["positions"], *self.d["orders"]] if x["symbol"] == symbol]
+        mine = [x for x in [*self.d["positions"], *self.d["orders"]] if x["symbol"] == symbol]
         if not mine:
             return False
-        since, now, changed = min(mine), self.p.tick(symbol)[0], False
+        now, changed = self.p.tick(symbol)[0], False
+        for x in mine:
+            x["seen"] = min(x["seen"], now)  # นาฬิกาเครื่องเคยเร็วไปแล้วถูกแก้ ไม่งั้น SL/TP ไม่ทำงานจนกว่าเวลาจะไล่ทัน
+        since = min(x["seen"] for x in mine)
         while since < now:
-            end = min(since + DAY, now)
+            end = min((since + DAY) // HOUR * HOUR, now)  # ตัดที่ต้นชั่วโมง แท่งจะได้ไม่คร่อมสองช่วง
             t, bid, ask = self.p.ticks(symbol, since, end)
             if len(t):
                 changed |= self._run(symbol, t, bid, ask)
@@ -177,8 +198,14 @@ class PaperBroker:
                     changed = True
             except ProviderError:
                 pass
-            if changed:
-                self._save()
+            if changed or self.unsaved:
+                try:
+                    self._save()
+                    self.unsaved = False
+                except OSError as e:  # ผลในหน่วยความจำยังถูก รอบหน้าลองเก็บใหม่
+                    if not self.unsaved:
+                        print(f"[paper] บันทึกไม่ได้: {e}", file=sys.stderr)
+                    self.unsaved = True
 
     def snapshot(self):
         with self.lock:
@@ -212,13 +239,13 @@ class PaperBroker:
                 raise TradeError("เงินในพอร์ตจำลองหมดแล้ว กดเริ่มพอร์ตใหม่")
             check_levels(side, price or bid, price or ask, sl, tp)
             kind = price and pending_type(side, price, bid, ask)
-            x = {"id": self._new_id(), "symbol": symbol, "side": side, "volume": volume, "sl": sl, "tp": tp, "seen": t}
-            if price:
-                self.d["orders"].append(x | {"price": price, "type": kind, "time": t})
-            else:
-                price = ask if side == "buy" else bid
-                self.d["positions"].append(x | {"open": price, "openTime": t})
-            self._save()
+            with self._change():
+                x = {"id": self._new_id(), "symbol": symbol, "side": side, "volume": volume, "sl": sl, "tp": tp, "seen": t}
+                if price:
+                    self.d["orders"].append(x | {"price": price, "type": kind, "time": t})
+                else:
+                    price = ask if side == "buy" else bid
+                    self.d["positions"].append(x | {"open": price, "openTime": t})
             return {"id": x["id"], "price": price}
 
     def _find(self, id):
@@ -233,32 +260,32 @@ class PaperBroker:
             x = self._find(id)
             step, (_, bid, ask) = self.p.spec(x["symbol"])["tickSize"], self.p.tick(x["symbol"])
             price, sl, tp = (v and fit(v, step) for v in (price, sl, tp))
-            if "price" in x:
-                price = price or x["price"]
-                check_levels(x["side"], price, price, sl, tp)
-                x.update(price=price, type=pending_type(x["side"], price, bid, ask))
-            else:
-                check_levels(x["side"], bid, ask, sl, tp)
-            x.update(sl=sl, tp=tp)
-            self._save()
+            with self._change():
+                if "price" in x:
+                    price = price or x["price"]
+                    check_levels(x["side"], price, price, sl, tp)
+                    x.update(price=price, type=pending_type(x["side"], price, bid, ask))
+                else:
+                    check_levels(x["side"], bid, ask, sl, tp)
+                x.update(sl=sl, tp=tp)
 
     def close(self, id, volume=None):
         with self.lock:
             self.sync()
             x = self._find(id)
-            if "price" in x:
-                self.d["orders"].remove(x)
-            else:
-                t, bid, ask = self.p.tick(x["symbol"])
-                if volume:
-                    volume = min(check_volume(self.p.spec(x["symbol"]), volume), x["volume"])
-                self._close(x, bid if x["side"] == "buy" else ask, t, "manual", volume)
-            self._save()
+            with self._change():
+                if "price" in x:
+                    self.d["orders"].remove(x)
+                else:
+                    t, bid, ask = self.p.tick(x["symbol"])
+                    if volume:
+                        volume = min(check_volume(self.p.spec(x["symbol"]), volume), x["volume"])
+                    self._close(x, bid if x["side"] == "buy" else ask, t, "manual", volume)
 
     def reset(self, balance):
         with self.lock:
-            self.d.update(start=balance, balance=balance, positions=[], orders=[], history=[])
-            self._save()
+            with self._change():
+                self.d.update(start=balance, balance=balance, positions=[], orders=[], history=[])
 
 
 class MT5Broker:

@@ -6,7 +6,7 @@ const FRAME = { M1: 60, M2: 120, M3: 180, M5: 300, M10: 600, M15: 900, M30: 1800
 class SourceError extends Error {}
 
 class Source {
-  name = ''; label = ''; desc = ''; money = 'USDT'; #cache = new Map();
+  name = ''; label = ''; desc = ''; money = 'USDT'; late = ''; #cache = new Map();
   async symbols() { throw new SourceError('ยังไม่ได้เขียน symbols()'); }
   async bars(symbol, tf, count, before) { throw new SourceError('ยังไม่ได้เขียน bars()'); }
   async quote(symbol) { throw new SourceError('ยังไม่ได้เขียน quote()'); }
@@ -24,8 +24,8 @@ class Source {
   async json(url, params) {
     let r; try { r = await fetch(url + (params ? '?' + new URLSearchParams(params) : ''), { signal: AbortSignal.timeout(12000), credentials: 'omit', referrerPolicy: 'no-referrer' }); }
     catch { throw new SourceError(`ต่อ ${this.label} ไม่ได้ ตรวจอินเทอร์เน็ต หรือเลือกแหล่งราคาอื่น`); }
-    if (!r.ok) throw new SourceError(r.status === 429 || r.status === 418 ? `${this.label}: ขอข้อมูลถี่เกินไป รอสักครู่` : r.status === 451 || r.status === 403 ? `${this.label} ไม่ให้บริการในประเทศนี้ เลือกแหล่งราคาอื่น` : `${this.label} ตอบกลับผิดปกติ (HTTP ${r.status})`);
-    return r.json();
+    if (!r.ok) throw new SourceError(r.status === 429 || r.status === 418 ? `${this.label}: ขอข้อมูลถี่เกินไป รอสักครู่` : r.status === 451 || r.status === 403 ? `${this.label} ไม่ให้บริการในประเทศนี้ เลือกแหล่งราคาอื่น` : `${this.label} ตอบกลับผิดปกติ (HTTP ${r.status})`, { cause: r.status });
+    try { return await r.json(); } catch { throw new SourceError(`${this.label} ตอบช้าหรือข้อมูลขาดหาย รอสักครู่`); }
   }
   // รวมแท่งเล็กเป็น tf ที่ต้นทางไม่มีให้ (สัปดาห์เริ่มวันจันทร์ เดือนเริ่มวันที่ 1)
   static start(t, tf) {
@@ -47,7 +47,8 @@ class Source {
 
 /* ท่อราคาสด: บอกว่าอยากได้ stream ไหน ต่อใหม่ให้เองเมื่อหลุด */
 class Pipe {
-  constructor(url, take) { this.url = url; this.take = take; this.set = new Set(); this.seen = 0; this.id = 0; }
+  constructor(url, take, fresh) { this.url = url; this.take = take; this.fresh = fresh; // fresh = ล้างราคาเก่าเมื่อหลุดแล้วต่อใหม่
+    this.set = new Set(); this.seen = 0; this.id = 0; }
   want(...names) { const add = names.filter(n => !this.set.has(n)); if (!add.length) return; add.forEach(n => this.set.add(n)); if (!this.ws) this.open(); else if (this.ws.readyState === 1) this.tell('SUBSCRIBE', add); }
   drop(name) { if (this.set.delete(name) && this.ws?.readyState === 1) this.tell('UNSUBSCRIBE', [name]); }
   tell(method, params) { this.ws.send(JSON.stringify({ method, params, id: ++this.id })); }
@@ -55,7 +56,7 @@ class Pipe {
     const ws = this.ws = new RealSocket(this.url);
     ws.onopen = () => this.tell('SUBSCRIBE', [...this.set]);
     ws.onmessage = e => { const m = JSON.parse(e.data); if (m.data) { this.seen = Date.now(); this.take(m.data); } };
-    ws.onclose = () => { this.ws = null; if (!this.shut) setTimeout(() => !this.shut && !this.ws && this.set.size && this.open(), 3000); };
+    ws.onclose = () => { this.ws = null; this.fresh?.(); if (!this.shut) setTimeout(() => !this.shut && !this.ws && this.set.size && this.open(), 3000); };
   }
   get alive() { return Date.now() - this.seen < 15000; }
   close() { this.shut = true; this.ws?.close(); }
@@ -70,8 +71,8 @@ class Binance extends Source {
   constructor() {
     super();
     queueMicrotask(() => { // รอให้ class ลูกตั้ง url ก่อน
-      this.book = new Pipe(this.books, d => this.#q.set(d.s, { bid: +d.b, ask: +d.a }));
-      this.line = new Pipe(this.klines, d => { if (d.k) this.#k.set(`${d.k.s}|${d.k.i}`, { timestamp: d.k.t, open: +d.k.o, high: +d.k.h, low: +d.k.l, close: +d.k.c, volume: +d.k.v }); });
+      this.book = new Pipe(this.books, d => this.#q.set(d.s, { bid: +d.b, ask: +d.a }), () => this.#q.clear());
+      this.line = new Pipe(this.klines, d => { if (d.k) this.#k.set(`${d.k.s}|${d.k.i}`, { timestamp: d.k.t, open: +d.k.o, high: +d.k.h, low: +d.k.l, close: +d.k.c, volume: +d.k.v }); }, () => this.#k.clear());
     });
   }
   close() { this.book?.close(); this.line?.close(); }
@@ -92,7 +93,7 @@ class Binance extends Source {
   }
   async latest(symbol, tf) {
     const i = Binance.TF[tf]; if (!i) return super.latest(symbol, tf);
-    const stream = `${symbol.toLowerCase()}@kline_${i}`; if (stream !== this.#kl) { const old = this.#kl; this.#kl = stream; this.line.want(stream); if (old) this.line.drop(old); }
+    const stream = `${symbol.toLowerCase()}@kline_${i}`; if (stream !== this.#kl) { const old = this.#kl; this.#kl = stream; this.#k.clear(); this.line.want(stream); if (old) this.line.drop(old); }
     const live = this.line.alive ? this.#k.get(`${symbol}|${i}`) : null;
     const base = await this.cached(`live|${symbol}|${i}|${live?.timestamp ?? ''}`, live ? 20000 : 2000, () => this.bars(symbol, tf, 2)), z = base.at(-1);
     return !live || !z || live.timestamp < z.timestamp ? base : [...base.filter(b => b.timestamp < live.timestamp), live].slice(-2);
@@ -141,13 +142,13 @@ class Bitkub extends Source {
 
 /* ไฟล์ CSV ของผู้ใช้: อ่านใน browser เก็บใน browser ไม่ถูกส่งไปไหน */
 class CsvFiles extends Source {
-  name = 'csv'; label = 'ไฟล์ CSV ในเครื่อง'; desc = 'เลือกไฟล์ราคาของตัวเอง ไฟล์ไม่ถูกอัปโหลดไปไหน'; file = true; money = '';
+  name = 'csv'; label = 'ไฟล์ CSV ในเครื่อง'; desc = 'เลือกไฟล์ราคาของตัวเอง ไฟล์ไม่ถูกอัปโหลดไปไหน'; file = true; money = ''; late = 'ราคาจากไฟล์';
   static db(mode, fn) { return new Promise((ok, no) => { const r = indexedDB.open('any-tradingview', 1); r.onupgradeneeded = () => r.result.createObjectStore('csv'); r.onerror = () => no(new SourceError('browser นี้เก็บไฟล์ไม่ได้')); r.onsuccess = () => { const t = r.result.transaction('csv', mode), q = fn(t.objectStore('csv')); t.oncomplete = () => { r.result.close(); ok(q.result); }; t.onerror = () => no(new SourceError('เก็บไฟล์ไม่ได้ พื้นที่ browser อาจเต็ม')); }; }); }
   static parse(text, name) {
     const lines = text.replace(/^\ufeff/, '').split(/\r?\n/).filter(l => l.trim()), cut = /\t/.test(lines[0]) ? '\t' : /;/.test(lines[0]) ? ';' : ',', head = lines[0].split(cut).map(h => h.replace(/[<>"]/g, '').trim().toLowerCase());
     const col = (...n) => head.findIndex(h => n.includes(h)), T = col('time', 'date', 'datetime', 'timestamp', 'open time'), T2 = head[T] === 'date' ? col('time') : -1, [O, H, L, C] = [col('open', 'o'), col('high', 'h'), col('low', 'l'), col('close', 'c')], V = col('volume', 'vol', 'tickvol', 'tick_volume');
     if ([T, O, H, L, C].some(i => i < 0)) throw new SourceError(`${name}: บรรทัดแรกต้องมีหัวตาราง time,open,high,low,close`);
-    const when = s => { if (/^\d+(\.\d+)?$/.test(s)) return +s < 1e11 ? +s * 1000 : +s; const m = s.match(/^(\d{4})[-./](\d\d?)[-./](\d\d?)(?:[ T](\d\d?):(\d\d)(?::(\d\d))?)?/); return m ? Date.UTC(m[1], m[2] - 1, m[3], m[4] ?? 0, m[5] ?? 0, m[6] ?? 0) : NaN; };
+    const when = s => { const d = s.match(/^((?:19|20)\d\d)(0[1-9]|1[0-2])([0-3]\d)(?:[ T](\d\d?):(\d\d)(?::(\d\d))?)?$/); if (d) return Date.UTC(d[1], d[2] - 1, d[3], d[4] ?? 0, d[5] ?? 0, d[6] ?? 0); if (/^\d+(\.\d+)?$/.test(s)) return +s < 1e11 ? +s * 1000 : +s; const m = s.match(/^(\d{4})[-./](\d\d?)[-./](\d\d?)(?:[ T](\d\d?):(\d\d)(?::(\d\d))?)?/); return m ? Date.UTC(m[1], m[2] - 1, m[3], m[4] ?? 0, m[5] ?? 0, m[6] ?? 0) : NaN; };
     const rows = new Map(); let bad = 0;
     for (const l of lines.slice(1)) { const c = l.split(cut).map(x => x.replace(/"/g, '').trim()), t = when(T2 >= 0 ? `${c[T]} ${c[T2]}` : c[T]), b = { timestamp: t, open: +c[O], high: +c[H], low: +c[L], close: +c[C], volume: V < 0 ? 0 : +c[V] || 0 }; if (Object.values(b).every(Number.isFinite)) rows.set(t, b); else bad++; }
     const bars = [...rows.values()].sort((a, b) => a.timestamp - b.timestamp); if (bars.length < 3) throw new SourceError(`${name}: อ่านได้แค่ ${bars.length} แท่ง (อ่านไม่ออก ${bad} บรรทัด) เวลาควรเป็นแบบ 2026-01-31 14:05`);

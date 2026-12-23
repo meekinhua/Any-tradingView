@@ -10,7 +10,7 @@ from fastapi.testclient import TestClient
 ROOT = Path(__file__).parents[1]
 sys.path.insert(0, str(ROOT / "app"))
 import setup  # noqa: E402
-from providers import DemoProvider, ProviderError  # noqa: E402
+from providers import DemoProvider, Offline, ProviderError  # noqa: E402
 from server import create_app  # noqa: E402
 from sources import Source, load_custom  # noqa: E402
 
@@ -78,7 +78,7 @@ def test_login_source(home):
     assert "OTP" in go().json()["detail"] and go(otp="8").status_code == 200  # ใช้ค่าที่บันทึกไว้
     again = create_app(DemoProvider(), data=home / "data", custom=home / "custom").state.hub
     again.start("mine")  # เปิดโปรแกรมใหม่: ต้องใส่ OTP อีกครั้ง โปรแกรมยังเปิดได้
-    assert again.provider.name == "demo" and "OTP" in again.errors[0]
+    assert again.provider.name == "demo" and "OTP" in again.trouble and not again.again  # รหัสขาด: ลองซ้ำเองไม่ช่วย
     assert c.post("/api/source/forget", json={"name": "mine"}).status_code == 403
     c.post("/api/source/forget", json={"name": "mine"}, headers=OK)
     assert not any(f["saved"] for f in mine()["fields"])
@@ -120,7 +120,9 @@ def test_paper_uses_minute_bars_for_the_time_it_was_closed():
     class S(Source):
         def quote(self, s): return {"bid": 10, "ask": 10.5}
         def bars(self, s, tf, n, before=None): return [{"timestamp": 0, "open": 5, "high": 9, "low": 1, "close": 6}]
-    t, bid, ask = S().ticks("X", -1, 600_000)
+    s = S()
+    s._now = lambda: 600_000
+    t, bid, ask = s.ticks("X", -1, 600_000)
     assert list(bid) == [5, 1, 9, 6, 10] and ask[0] == 5.5 and list(t) == sorted(t)
 
 
@@ -144,3 +146,62 @@ def test_cache_calls_once():
     for _ in range(5):
         s.cached("a", 60, lambda: n.append(time.time()))
     assert len(n) == 1
+
+def test_paper_catch_up_uses_only_prices_after_entry():
+    class S(Source):
+        def quote(self, s): return {"bid": 10, "ask": 10.5}
+        def bars(self, s, tf, n, before=None): return [{"timestamp": 60_000 * i, "open": 5, "high": 9, "low": 1, "close": 6} for i in range(3)]
+    s = S()
+    s._now = lambda: 9 * 86_400_000
+    t, bid, _ = s.ticks("X", 30_000, 100_000_000)
+    assert min(t) > 60_000 and 10 not in bid  # แท่งที่เริ่มก่อนเข้าไม่นับ และไม่เอาราคาตอนนี้ไปใส่ในวันเก่า
+
+
+def test_source_that_is_offline_at_start_comes_back(home):
+    hub = client(home).app.state.hub
+    up = []
+
+    def make(name, path=None, login=None):
+        if not up:
+            raise Offline("เน็ตหลุด")
+        return DemoProvider()
+    hub.make = make
+    assert not hub.start("mine") and hub.trouble == "เน็ตหลุด" and hub.again
+    up.append(1)
+    assert hub.retry() and not hub.trouble and not hub.again
+
+
+def test_custom_source_that_crashes_is_reported(home):
+    (home / "custom/sources/mine.py").write_text(MINE.replace("return {\"symbol\"", "return [][1]; {\"symbol\""), "utf-8")
+    c = client(home)
+    assert c.post("/api/source", json={"name": "mine"}, headers=OK).status_code == 200
+    r = c.get("/api/spec", params={"symbol": "AAA"})
+    assert r.status_code in (200, 503)
+    with c.websocket_connect("ws://127.0.0.1/ws") as ws:
+        ws.send_json({"symbol": "AAA", "tf": "H1", "watch": ["AAA"]})
+        m = ws.receive_json()
+        while not m["bars"]:
+            m = ws.receive_json()
+        assert m["quotes"] == [] and m["source"] == "mine"
+
+
+def test_csv_folder_skips_bad_files(home):
+    import shutil
+    shutil.copy(ROOT / "custom/sources/csv_folder.py", home / "custom/sources")
+    folder = home / "custom/csv"
+    folder.mkdir()
+    (folder / "GOLD_D1.csv").write_bytes("time,open,high,low,close,หมายเหตุ\n20260105,1,2,1,2,ดี\n20260106,,,,,วันหยุด\n20260107,2,3,2,3,\n".encode("cp874"))
+    (folder / "EMPTY_D1.csv").write_text("time,open,high,low,close\n", "utf-8")
+    (folder / "BAD_D1.csv").write_text("a,b\n1,2\n", "utf-8")
+    c = client(home)
+    r = c.post("/api/source", json={"name": "csv"}, headers=OK)
+    assert r.status_code == 200, r.text
+    assert [s["name"] for s in c.get("/api/symbols").json()] == ["GOLD"]
+    bars = c.get("/api/bars", params={"symbol": "GOLD", "tf": "D1"}).json()
+    assert [b["timestamp"] for b in bars] == [1767571200000, 1767744000000]
+
+
+def test_restart_only_when_the_launcher_can_do_it(home):
+    c = client(home)
+    assert c.post("/api/restart").status_code == 403
+    assert c.post("/api/restart", headers=OK).status_code == 400

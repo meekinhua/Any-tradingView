@@ -85,3 +85,21 @@ def test_build(tmp_path):
     assert "/custom/" not in html and "__" not in sw and html.index("backend.js") < html.index("app.js")
     for f in json.loads(sw.split("FILES = ")[1].split(";")[0]):
         assert f == "./" or (tmp_path / "web" / f).is_file()
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="ไม่มี node")
+def test_stop_is_seen_while_the_tab_was_asleep():
+    """แท็บที่ซ่อนอยู่ตื่นนาทีละครั้ง: ราคาที่แตะ SL แล้วเด้งกลับต้องนับ แต่ของก่อนเข้าไม้ห้ามนับ"""
+    m, bar = 60_000, lambda t, low: {"timestamp": t, "open": 100, "high": 101, "low": low, "close": 100, "volume": 1}  # noqa: E731
+    buy = {"t": 100 * m + 30_000, "bid": 100, "ask": 100.2, "op": "order", "body": {"symbol": "A", "side": "buy", "volume": 1, "price": None, "sl": 98, "tp": None}}
+    before = {"t": 101 * m, "bid": 100, "ask": 100.2, "bars": {"M1": [bar(100 * m, 90)]}}
+    inside = {"t": 102 * m + 5000, "bid": 100, "ask": 100.2, "bars": {"M1": [bar(100 * m, 90), bar(101 * m, 97), bar(102 * m, 99)]}}
+    long = {"t": 100 * m + 6 * 86_400_000, "bid": 100, "ask": 100.2, "bars": {"M5": [bar(200 * m, 97)]}}
+
+    def reasons(*steps):
+        r = subprocess.run(["node", str(ROOT / "tests/web_paper.js")], input=json.dumps({"steps": steps}), capture_output=True, text=True, encoding="utf-8", timeout=60)
+        assert r.returncode == 0, r.stderr
+        return [h[4] for h in json.loads(r.stdout)["history"]]
+    assert reasons(buy, before) == []
+    assert reasons(buy, before, inside) == ["sl"]
+    assert reasons(buy, long) == ["sl"]

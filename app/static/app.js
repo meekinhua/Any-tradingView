@@ -8,22 +8,29 @@ const state = { symbol: '', tf: 'H1', type: 'candle_solid', theme: 'light', side
   inds: [{ name: 'MEEKSTORSI', params: [9, 3, 3, 80, 20, 14, 70, 30] }], drawings: {} };
 try { Object.assign(state, JSON.parse(localStorage.getItem(KEY) || '{}')); } catch { /* ค่าที่บันทึกไว้เสีย ใช้ค่าเริ่มต้น */ }
 const save = () => {
-  try { localStorage.setItem(KEY, JSON.stringify(state)); } catch { showError('บันทึก layout ไม่ได้: พื้นที่ browser เต็มหรือถูกปิด'); }
+  try { localStorage.setItem(KEY, JSON.stringify(state)); if (notices.save) showError('', 0, 'save'); } catch { showError('บันทึก layout ไม่ได้: พื้นที่ browser เต็มหรือถูกปิด', 0, 'save'); }
 };
 
+let feed = ''; // แหล่งราคาที่ server ส่งมาในรอบก่อน
+const notices = {}; // เรื่องที่ต้องบอกพร้อมกันได้หลายเรื่อง แต่ละเรื่องหายเองเมื่อแก้แล้ว
 let provider = '', symbols = [], chart, loadId = 0, ready = false, sock, quotes = {}, hideDraw = false, lockDraw = false, activeDraw = null, drawnAt = 0, overlayAt = 0, selected = null;
 const info = s => symbols.find(x => x.name === s);
 const digits = s => info(s)?.digits ?? 2;
 const fmt = (v, s) => v == null ? '–' : v.toLocaleString('en-US', { minimumFractionDigits: digits(s), maximumFractionDigits: digits(s) });
 const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; };
-function showError(msg, fix) { // fix = มีปุ่มไปหน้าแหล่งราคา
-  $('errorBar').replaceChildren(msg || '', ...(msg && fix ? [el('button', { textContent: 'แก้ไข / เปลี่ยนแหล่งราคา', onclick: () => SETUP.open() })] : [])); $('errorBar').hidden = !msg; chart?.resize();
+function showError(msg, fix, about = 'load') { // fix = มีปุ่มไปหน้าแหล่งราคา
+  if (msg) notices[about] = { msg, fix }; else delete notices[about];
+  const all = Object.values(notices), was = $('errorBar').hidden;
+  $('errorBar').replaceChildren(all.map(x => x.msg).join(' · '), ...(all.some(x => x.fix) ? [el('button', { textContent: 'แก้ไข / เปลี่ยนแหล่งราคา', onclick: () => SETUP.open() })] : []),
+    ...(notices.custom ? [el('button', { textContent: 'ปิด', onclick: () => showError('', 0, 'custom') })] : []));
+  $('errorBar').hidden = !all.length; if (was !== $('errorBar').hidden) chart?.resize();
 }
+const OFF = 'โปรแกรมปิดอยู่ ดับเบิลคลิกไอคอน Any TradingView อีกครั้ง';
 const serverNow = () => REPLAY.on ? REPLAY.T : Date.now() + (state.offset ?? 0) * 36e5;
 async function api(path, params = {}) {
   if (path === 'bars' && REPLAY.on) return REPLAY.bars(params); // Replay: ห้ามมีทางไหนดึงแท่งหลังเวลาที่ดูอยู่
   const epoch = REPLAY.epoch;
-  const r = await fetch(`/api/${path}?${new URLSearchParams(params)}`);
+  const r = await fetch(`/api/${path}?${new URLSearchParams(params)}`).catch(() => { throw new Error(OFF); });
   if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || `HTTP ${r.status}`);
   const data = await r.json(); if (path === 'bars' && epoch !== REPLAY.epoch) throw new Error('เปลี่ยนเวลาแล้ว'); // ราคาสดที่ขอไว้ก่อนเข้า Replay
   return data;
@@ -31,6 +38,7 @@ async function api(path, params = {}) {
 
 /* ---------- กราฟ ---------- */
 function applyStyle() {
+  roomTop();
   document.documentElement.dataset.theme = state.theme; document.querySelector('meta[name=theme-color]')?.setAttribute('content', state.theme === 'dark' ? '#131722' : '#ffffff');
   const dark = state.theme === 'dark', up = dark ? '#26a69a' : '#089981', down = dark ? '#ef5350' : '#f23645';
   const text = dark ? '#b2b5be' : '#131722', grid = dark ? '#1f2430' : '#f0f3fa', axis = dark ? '#2a2e39' : '#e0e3eb', tag = dark ? '#363a45' : '#131722';
@@ -54,6 +62,8 @@ function applyStyle() {
     overlay: { line: { color: '#2962ff', size: 2 }, point: { color: '#2962ff', borderColor: 'rgba(41,98,255,.35)' } },
   });
 }
+// จอแคบ: ชื่อกับราคา OHLC กินหลายบรรทัด เว้นด้านบนเพิ่มไม่ให้ทับแท่ง
+const roomTop = () => chart.setPaneOptions({ id: 'candle_pane', gap: { top: $('stage').clientWidth >= 520 ? .2 : state.trade?.bar ? .4 : .3, bottom: .1 } });
 function initChart() {
   chart = klinecharts.init('chart', { timezone: 'Etc/UTC', customApi: { formatBigNumber: v => {
     const n = Number(v); return Math.abs(n) >= 1e9 ? (n / 1e9).toFixed(2) + 'B' : Math.abs(n) >= 1e6 ? (n / 1e6).toFixed(2) + 'M' : Math.abs(n) >= 1e4 ? (n / 1e3).toFixed(1) + 'K' : String(v);
@@ -68,9 +78,9 @@ function initChart() {
     try {
       const older = await fetchBars(data.timestamp);
       if (id !== loadId) return;
-      callback(older, older.length > 0);
+      callback(older, older.length > 0); showError('', 0, 'older');
       syncDrawings(); MARK.draw();
-    } catch (e) { if (id === loadId) { callback([], true); showError(e.message); } }
+    } catch (e) { if (id === loadId) { callback([], true); showError(e.message, 0, 'older'); } }
   });
   chart.subscribeAction('onTooltipIconClick', ({ paneId, indicatorName, iconId }) => {
     const ind = state.inds.find(i => i.pane === paneId && i.name === indicatorName);
@@ -79,7 +89,7 @@ function initChart() {
   const live = () => { const r = chart.getVisibleRange(); $('liveBtn').style.display = r.realTo < chart.getDataList().length ? 'block' : 'none'; };
   chart.subscribeAction('onVisibleRangeChange', live);
   setInterval(tickClock, 250); setInterval(liveVp, 5000);
-  new ResizeObserver(() => { chart.resize(); if (maxed) layoutMax(); if (maxed || finger) placeMax(); }).observe($('stage'));
+  new ResizeObserver(() => { chart.resize(); roomTop(); if (provider) TRADE.fit(); if (maxed) layoutMax(); if (maxed || finger) placeMax(); }).observe($('stage'));
 }
 /* ---------- เวลา: timestamp ทุกแท่งเป็นเวลาเซิร์ฟเวอร์ แปลงเฉพาะตอนแสดง ---------- */
 const tzShift = () => state.offset == null || state.tz === 'server' ? 0 : Math.round((state.tz === 'th' ? 7 : 0) - state.offset);
@@ -140,9 +150,12 @@ function connect() {
   let opened = false;
   sock = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`);
   sock.onopen = () => { opened = true; $('conn').className = 'ok'; $('conn').textContent = 'เชื่อมต่อแล้ว'; subscribe(); };
-  sock.onclose = () => { $('conn').className = ''; $('conn').textContent = 'หลุดการเชื่อมต่อ กำลังลองใหม่'; setTimeout(connect, opened ? 1000 : 3000); };
+  sock.onclose = () => { $('conn').className = ''; $('conn').textContent = 'หลุดการเชื่อมต่อ กำลังลองใหม่'; setTimeout(connect, opened ? 1000 : 3000); if (provider) TRADE.tick(); };
   sock.onmessage = ({ data }) => {
     const m = JSON.parse(data);
+    const was = feed; feed = m.source; if (was && feed && was !== feed && !SETUP.busy) return location.reload(); // แหล่งราคาถูกเปลี่ยนจากแท็บอื่น หรือเพิ่งต่อกลับมาได้เอง
+    if ((m.trouble ?? '') !== (notices.source?.about ?? '')) { showError(m.trouble ? m.trouble + (m.source === 'demo' ? ' · ตอนนี้แสดงราคาจำลองแทน' : '') : '', true, 'source'); if (notices.source) notices.source.about = m.trouble; }
+    if (m.latest) SETUP.offer(m.latest);
     m.quotes.forEach(q => { quotes[q.symbol] = q; });
     updateQuotes();
     if (m.offset != null && m.offset !== state.offset) { state.offset = m.offset; applyTz(); save(); }
@@ -161,7 +174,7 @@ function mountInd(ind, keep) {
   const { main, height, defaults } = def(ind.name);
   if (defaults && ind.params?.length < defaults.length) ind.params = [...ind.params, ...defaults.slice(ind.params.length)]; // ค่าที่บันทึกจากรุ่นก่อน
   const create = { name: ind.name, ...(ind.params?.length ? { calcParams: ind.params } : {}), ...indColors(ind) };
-  ind.pane = main ? 'candle_pane' : keep?.id ?? 'ind_' + Math.random().toString(36).slice(2);
+  ind.pane = main ? 'candle_pane' : keep?.id ?? ind.pane ?? 'ind_' + Math.random().toString(36).slice(2);
   chart.createIndicator(create, main, main ? { id: 'candle_pane' } : { id: ind.pane, height: keep?.height ?? height ?? 110 });
 }
 // indicator ที่เราเขียนเองอ่านสีจาก extendData ส่วนของ library อ่านจาก styles.lines ตามลำดับเส้น
@@ -248,7 +261,12 @@ function endPaneDrag(drop) {
   const d = paneDrag; paneDrag = null; $('dragPane').hidden = $('dropLine').hidden = true;
   if (d && drop && d.to != null) moveInd(d.id, d.to);
 }
-function removeInd(ind) { restorePanes(); chart.removeIndicator(ind.pane, ind.name); state.inds = state.inds.filter(i => i !== ind); save(); if (finger) setTimeout(placeMax); }
+function removeInd(ind) {
+  restorePanes();
+  if (ind.pane !== 'candle_pane') for (const [s, list] of Object.entries(state.drawings)) { // เส้นที่วาดในช่องนี้ไปพร้อมกับช่อง
+    list.filter(d => d.pane === ind.pane).forEach(d => chart.removeOverlay(d.id)); state.drawings[s] = list.filter(d => d.pane !== ind.pane);
+  }
+  chart.removeIndicator(ind.pane, ind.name); state.inds = state.inds.filter(i => i !== ind); save(); if (finger) setTimeout(placeMax); }
 function editInd(ind) {
   const d = def(ind.name), isList = d.params === 'list';
   const lines = lineFigures(ind), hasParams = isList || d.params.length > 0;
@@ -491,7 +509,7 @@ function overlayConfig(name, extendData, style) {
   return { name, groupId: 'draw', styles: lineStyle(style), mode: mode(), lock: lockDraw, visible: !hideDraw, extendData,
     onDrawEnd: ({ overlay }) => {
       activeDraw = null; drawnAt = Date.now(); markTool(); if (REPLAY.on) REPLAY.made.add(overlay.id);
-      edit(() => drawings().push({ id: overlay.id, name, extendData, points: overlay.points.map(exportPoint), style }));
+      edit(() => drawings().push({ id: overlay.id, name, extendData, points: overlay.points.map(exportPoint), style, ...(subPanes().includes(overlay.paneId) ? { pane: overlay.paneId } : {}) }));
       return false;
     },
     onPressedMoveEnd: ({ overlay }) => {
@@ -517,12 +535,25 @@ function syncDrawings() {
   const list = chart.getDataList();
   if (!ready || !list.length) return;
   for (const d of drawings()) {
-    if (chart.getOverlayById(d.id)) continue;
+    if (chart.getOverlayById(d.id) || d.pane && !subPanes().includes(d.pane)) continue;
     if (REPLAY.on && !REPLAY.made.has(d.id) && (!needsTime(d) || d.points.some(p => p.timestamp >= REPLAY.T))) continue; // เส้นที่วาดช่วงหลังจากนี้ หรือเส้นราคาที่ไม่รู้ว่าวาดจากช่วงไหน = อาจบอกอนาคต
     if (needsTime(d) && d.points.some(p => p.timestamp < list[0].timestamp)) continue; // รอให้เลื่อนไปโหลดช่วงนั้นก่อน
-    chart.createOverlay({ ...overlayConfig(d.name, d.extendData, d.style), id: d.id, points: d.points.map(importPoint) });
+    chart.createOverlay({ ...overlayConfig(d.name, d.extendData, d.style), id: d.id, points: d.points.map(importPoint) }, d.pane);
   }
 }
+// เปิดไว้หลายแท็บ: รับเส้นที่แท็บอื่นเพิ่งวาดมาด้วย ไม่งั้นแท็บที่บันทึกทีหลังจะทับของอีกแท็บ
+function adopt() {
+  let other; try { other = JSON.parse(localStorage.getItem(KEY) || '{}').drawings; } catch { return; }
+  if (!other) return;
+  for (const s of new Set([...Object.keys(state.drawings), ...Object.keys(other)])) {
+    const mine = state.drawings[s] ?? [], theirs = other[s] ?? []; if (JSON.stringify(mine) === JSON.stringify(theirs)) continue;
+    state.drawings[s] = theirs; delete hist[s]; if (s !== state.symbol) continue;
+    const same = new Set(theirs.map(d => JSON.stringify(d))); mine.filter(d => !same.has(JSON.stringify(d))).forEach(d => { chart.removeOverlay(d.id); if (selected === d.id) select(null); });
+    syncDrawings(); markHist();
+  }
+}
+addEventListener('storage', e => { if (e.key === KEY) adopt(); });
+document.addEventListener('visibilitychange', () => { if (!document.hidden) adopt(); });
 function markTool() { document.querySelectorAll('#tools [data-tool]').forEach(b => b.classList.toggle('on', b.dataset.tool === (activeDraw?.name ?? 'cursor'))); }
 function cancelDraw() { if (activeDraw) { const { id } = activeDraw; activeDraw = null; chart.removeOverlay(id); } markTool(); }
 function startDraw(name) {
@@ -587,13 +618,13 @@ const setSymbol = s => { if (s !== state.symbol) { state.symbol = s; load(); } }
 const setTf = t => { if (t !== state.tf) { state.tf = t; load(); } };
 
 /* ---------- dialog ค้นหา ---------- */
-function picker(input, list, find, choose) {
+function picker(input, list, find, choose, none) { // none = บอกอะไรเมื่อหาไม่เจอ
   let sel = 0, rows = [];
   const mark = () => [...list.children].forEach((b, i) => { b.classList.toggle('sel', i === sel); if (i === sel) b.scrollIntoView({ block: 'nearest' }); });
   const draw = () => {
     rows = find(input.value.trim().toLowerCase()).slice(0, 200); sel = 0;
     list.replaceChildren(...(rows.length ? rows.map(r => el('button', { onclick: () => choose(r) }, el('b', { textContent: r.label ?? r.name }), el('span', { textContent: r.desc ?? r.description }), el('span', { textContent: r.group ?? '' })))
-      : [el('div', { className: 'empty', textContent: 'ไม่พบ' })]));
+      : [el('div', { className: 'empty' }, ...(none?.(input.value.trim()) ?? ['ไม่พบ']))]));
     mark();
   };
   input.oninput = draw;
@@ -604,17 +635,21 @@ function picker(input, list, find, choose) {
   return draw;
 }
 let adding = false;
-const drawSyms = picker($('symInput'), $('symList'), q => {
+// ลืมเปลี่ยนแป้นเป็นอังกฤษ: แปลงเป็นตัวที่ตั้งใจกด (แป้นเกษมณี)
+const THAI = 'ๆไำพะัีรนยฟหกดเ้่าสผปแอิืทภถุึคตจข', LATIN = 'qwertyuiopasdfghjklzxcvbnm4567890-', latin = s => [...s].map(c => LATIN[THAI.indexOf(c)] ?? c).join('');
+const findSyms = q => {
   const rank = s => { const n = s.name.toLowerCase(); return n === q ? 0 : n.startsWith(q) ? 1 : n.includes(q) ? 2 : 3; };
   return symbols.filter(s => `${s.name} ${s.description}`.toLowerCase().includes(q)).sort((a, b) => rank(a) - rank(b) || b.visible - a.visible);
-}, s => {
+};
+const drawSyms = picker($('symInput'), $('symList'), q => { const r = findSyms(q); return r.length || !/[\u0e00-\u0e7f]/.test(q) ? r : findSyms(latin(q)); }, s => {
   $('symDlg').close();
   if (!adding) return setSymbol(s.name);
   if (state.watch.length >= 59) return showError('watchlist เต็ม (59 ตัว)');
   if (!state.watch.includes(s.name)) { state.watch.push(s.name); save(); renderWatch(); subscribe(); }
-});
-const drawInds = picker($('indInput'), $('indList'), q => INDICATORS.filter(d => `${d.label} ${d.desc}`.toLowerCase().includes(q)), d => addInd(d.name));
-function openSymbols(add, text = '') { adding = add; $('symTitle').textContent = add ? 'เพิ่มใน watchlist' : 'ค้นหา symbol'; $('symInput').value = text; drawSyms(); $('symDlg').showModal(); $('symInput').focus(); }
+}, q => [el('p', { textContent: `ไม่พบ "${q}" ในแหล่งราคาที่ใช้อยู่` }), ...(typeof WEB === 'undefined' ? [] : [el('p', { textContent: 'หุ้นไทย TFEX และราคาจาก Exness ใช้ได้ในโปรแกรมที่ลงในคอม (ฟรี)' })]),
+  el('button', { className: 'big soft', textContent: 'ดูแหล่งราคาอื่น', onclick: () => { $('symDlg').close(); SETUP.open(); } })]);
+const drawInds = picker($('indInput'), $('indList'), q => INDICATORS.filter(d => `${d.label} ${d.desc}`.toLowerCase().includes(q)).sort((a, b) => (b.name === 'MEEKSTORSI') - (a.name === 'MEEKSTORSI')), d => addInd(d.name));
+function openSymbols(add, text = '') { adding = add; $('symTitle').textContent = add ? 'เพิ่มในรายการที่ดู' : 'เลือกตัวที่จะดู'; $('symInput').value = text; drawSyms(); $('symDlg').showModal(); $('symInput').focus(); }
 
 /* ---------- ปุ่มและคีย์ลัด ---------- */
 function bind() {
@@ -654,7 +689,10 @@ function bind() {
     const id = paneAt(yOf(e)); if (activeDraw || !id || Date.now() - drawnAt < 600) return; // เพิ่งวาดเสร็จด้วยคลิกเร็ว ไม่ใช่ดับเบิลคลิก
     if (e.clientX - $('chart').getBoundingClientRect().left < chart.getSize(id, 'main').width) toggleMax(id);
   });
-  $('fullBtn').onclick = () => document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen();
+  $('fullBtn').hidden = !document.documentElement.requestFullscreen; // iPhone ไม่มี
+  $('fullBtn').onclick = () => (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen()).catch(() => {});
+  const more = () => { const h = document.querySelector('header'); h.classList.toggle('more', h.scrollLeft + h.clientWidth < h.scrollWidth - 8); };
+  document.querySelector('header').addEventListener('scroll', more, { passive: true }); addEventListener('resize', more); setTimeout(more, 500);
   $('shotBtn').onclick = () => el('a', { href: chart.getConvertPictureUrl(true, 'png', state.theme === 'dark' ? '#131722' : '#fff'), download: `${state.symbol}_${state.tf}.png` }).click();
   document.querySelectorAll('[data-close]').forEach(b => { b.onclick = () => b.closest('dialog').close(); });
   document.querySelectorAll('dialog').forEach(d => d.addEventListener('mousedown', e => { if (e.target === d) d.close(); }));
@@ -665,13 +703,14 @@ function bind() {
     if (e.key === 'Escape') { if (paneDrag) endPaneDrag(false); else if (activeDraw) cancelDraw(); else restorePanes(); }
     else if ((e.key === 'Delete' || e.key === 'Backspace') && selected && !lockDraw) deleteDrawing(selected);
     else if (/^[a-z]$/i.test(e.key) && !e.ctrlKey && !e.metaKey && !e.altKey) { e.preventDefault(); openSymbols(false, e.key.toUpperCase()); }
+    else if (/^Key[A-Z]$/.test(e.code) && /^[\u0e00-\u0e7f]$/.test(e.key) && !e.ctrlKey && !e.metaKey && !e.altKey) { e.preventDefault(); openSymbols(false, e.code.slice(3)); }
   });
 }
 async function start() {
   try {
     const [st, sy] = [await api('status'), await api('symbols')];
     symbols = sy; SETUP.enter(st.provider); if (!provider) { provider = st.provider; TRADE.init(provider); } $('demoBar').hidden = st.provider !== 'demo' && !st.late; if (st.late) $('demoText').textContent = `${st.late}: ไว้ดูกราฟย้อนหลัง ไม่ใช่ราคาตอนนี้`, $('demoFix').textContent = 'เปลี่ยนแหล่งราคา'; showError('');
-  } catch (e) { showError(e.message === 'Failed to fetch' ? 'โปรแกรมปิดอยู่ ดับเบิลคลิกไอคอน Any TradingView อีกครั้ง' : e.message, e.message !== 'Failed to fetch'); return void setTimeout(start, 3000); }
+  } catch (e) { showError(e.message, e.message !== OFF); return void setTimeout(start, 3000); }
   if (!symbols.length) return showError('แหล่งราคานี้ยังไม่มีรายชื่อ symbol', true);
   const shown = symbols.filter(s => s.visible);
   if (!state.watch.length) state.watch = (shown.length ? shown : symbols).slice(0, 12).map(s => s.name);

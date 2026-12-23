@@ -63,11 +63,10 @@ class Thai(Source):
     """เวลาแท่ง = เวลาไทย แท่งวันจึงเริ่มเที่ยงคืนไทย"""
     offset, money = 7, "THB"
     every = 1.0  # ถามราคาทั้งกระดานใหม่ทุกกี่วินาที
-    rest = 10    # ต้นทางตอบผิดพลาด: พักกี่วินาทีก่อนถามใหม่
 
     def __init__(self):
         super().__init__()
-        self.wanted, self.fails, self.guard = {}, {}, threading.Lock()
+        self.wanted, self.guard = {}, threading.Lock()
 
     def _symbols(self):
         rows = [{"name": n, "description": d, "group": "ดัชนี", "digits": 2, "visible": True} for n, d in INDEX.items()]
@@ -76,21 +75,6 @@ class Thai(Source):
 
     def symbols(self):
         return self.cached("symbols", 3600, self._symbols)
-
-    def careful(self, key, seconds, fn):
-        """เหมือน cached แต่ถ้าพลาด จะไม่ถามซ้ำรัวๆ ให้ต้นทางบล็อก"""
-        def run():
-            t, e = self.fails.get(key, (0, None))
-            if e and time.monotonic() - t < self.rest:
-                raise e
-            try:
-                value = fn()
-            except ProviderError as err:
-                self.fails[key] = (time.monotonic(), err)
-                raise
-            self.fails.pop(key, None)
-            return value
-        return self.cached(key, seconds, run)
 
     def board(self, symbol):
         """ราคาของทุกตัวที่หน้าเว็บดูอยู่ ถามรวมทีเดียว"""
