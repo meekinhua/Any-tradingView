@@ -75,9 +75,9 @@ addEventListener('error', e => { if (!/\/custom\/(indicators|plugins)\//.test(e.
     styles: (_, ind) => ({ color: ind?.extendData?.[key] ?? color, ...(dashed ? { style: 'dashed', dashedValue: [4, 4] } : {}) }),
   });
   const closes = d => d.map(x => x.close);
-  const multi = (name, fn) => ({
+  const multi = (name, fn, figs = p => p.map((n, i) => line('v' + i, name + n, PALETTE[i % PALETTE.length]))) => ({
     name, shortName: name, series: 'price', calcParams: [20, 50, 200],
-    figures: [], regenerateFigures: p => p.map((n, i) => line('v' + i, name + n, PALETTE[i % PALETTE.length])),
+    figures: figs([20, 50, 200]), regenerateFigures: figs, // ใส่ครั้งแรก library ใช้ figures ไม่เรียก regenerateFigures: เว้นว่างไว้เส้นจะไม่ขึ้นจนกว่าจะเปิดใหม่
     calc: (d, { calcParams: p }) => {
       const cols = p.map(n => fn(closes(d), n));
       return d.map((_, i) => Object.fromEntries(cols.map((c, j) => ['v' + j, c[i]])));

@@ -26,7 +26,8 @@ input[type=color]{width:30px;height:26px;padding:2px;cursor:pointer}button:disab
 #side{width:270px;background:var(--bg);display:flex;flex-direction:column;flex:none;border-radius:4px 0 0 4px}
 .sideHead{display:flex;justify-content:space-between;align-items:center;padding:6px 6px 6px 12px;border-bottom:1px solid var(--line)}
 #watch{flex:1;overflow-y:auto}
-.w{display:grid;grid-template-columns:1fr auto 62px 22px;align-items:center;width:100%;padding:0 4px 0 12px;height:32px;cursor:pointer;font-variant-numeric:tabular-nums}
+.w .grip{order:-1;font-style:normal;font-size:13px;line-height:32px;color:var(--mute);opacity:0;cursor:grab;touch-action:none;user-select:none}.w:hover .grip{opacity:1}.w.drag{position:relative;z-index:2;background:var(--panel);box-shadow:0 4px 14px #0005;cursor:grabbing}.w.drag *{cursor:grabbing}
+.w{user-select:none;display:grid;grid-template-columns:14px 1fr auto 62px 22px;align-items:center;width:100%;padding:0 4px 0 2px;height:32px;cursor:pointer;font-variant-numeric:tabular-nums}
 .w span:nth-child(3){text-align:right}.w:hover,.w.on{background:var(--hover);color:inherit}.w button{visibility:hidden;padding:2px 5px;color:var(--mute)}.w:hover button,.w button:focus{visibility:visible}
 .w b{overflow:hidden;text-overflow:ellipsis}.up{color:var(--up)}.down{color:var(--down)}
 #detail{border-top:1px solid var(--line);padding:12px;min-height:130px;font-variant-numeric:tabular-nums}#detail .price{font-size:26px;font-weight:600;margin:4px 0}#detail small{color:var(--mute)}
@@ -91,7 +92,7 @@ a.pick{color:inherit!important;text-decoration:none}.pick{display:grid;grid-temp
 .tiny{color:var(--mute);font-size:13px}#srcBody a:not(.big),#helpBody a{color:#6f95ff}[data-theme=light] #srcBody a:not(.big),[data-theme=light] #helpBody a{color:#1e53e5}#srcErr{padding:8px 12px;margin:8px 0;border-radius:6px;background:#b3261e;color:#fff}#srcErr:empty{display:none}
 #srcBody select{width:100%;padding:9px;margin:6px 0;border:1px solid var(--line)}#helpBody li{margin:6px 0}#helpBody ul{padding-left:20px;margin:8px 0}#helpBody h3{margin:16px 0 4px;font-size:16px}#helpBody kbd{padding:1px 6px;border:1px solid var(--line);border-radius:4px;font:inherit;font-size:13px}#helpBody label{display:flex;gap:8px;align-items:center;margin:10px 0}#helpBody input{width:18px;height:18px}.note{padding:10px 14px;border-radius:8px;background:var(--hover);white-space:pre-wrap}
 .field{display:grid;gap:4px;margin:12px 0}.field input{padding:10px 12px;border:1px solid var(--line);border-radius:6px;font-size:15px}
-@media(hover:none){.w{grid-template-columns:1fr auto 62px 34px;height:38px}.w button{visibility:visible;min-width:32px;min-height:32px}.chip button{min-width:32px;height:22px}.tHead button,.fib button,.xBtn,.dlgHead button{min-width:36px;min-height:32px}}
+@media(hover:none){.w{grid-template-columns:30px 1fr auto 62px 34px;height:38px}.w .grip{opacity:1;font-size:17px;line-height:38px;text-align:center}.w button{visibility:visible;min-width:32px;min-height:32px}.chip button{min-width:32px;height:22px}.tHead button,.fib button,.xBtn,.dlgHead button{min-width:36px;min-height:32px}}
 @media(pointer:coarse){#paneBar button{width:40px;height:36px;font-size:16px}}
 #srcBody .pick em.soft{background:var(--hover);color:var(--text)}#installBtn{font-weight:600;color:var(--accent)}#installDlg{width:min(420px,94vw);font-size:15px;line-height:1.6}.insBody{padding:4px 20px 18px}.insBody img{display:block;margin:6px auto}.insBody ol{padding-left:22px}
 #plugBar{display:flex;align-items:center;gap:8px;padding:4px 8px;background:var(--bg);border-top:1px solid var(--line);overflow-x:auto;flex:none;scrollbar-width:thin}#plugBar[hidden]{display:none}

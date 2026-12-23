@@ -25,7 +25,7 @@ await p.fill('#markSl',String(z.p+5));await p.press('#markSl','Enter');await wai
 for(let i=0;i<3;i++)await step();await p.screenshot({path:S+'replay.png'});const e=await ev('({t:chart.getDataList().at(-1).timestamp,p:chart.getDataList().at(-1).close})');await p.click('#markBar [data-w=sell]');await wait();s=await srv();ok('กดฝั่งตรงข้าม = ปิดไม้',s.length===1&&s[0].exit?.t===e.t&&Math.abs(s[0].exit.p-e.p)<1e-9,await msay());
 // SL ชิดมาก: ต้องโดนที่แท่งแรกที่ High ถึง
 await p.keyboard.press('-');await wait();const en=await ev('MARK.cur.entry.p'),sl=+(en+.3).toFixed(2);await p.fill('#markSl',String(sl));await p.press('#markSl','Enter');await wait();const T0=await ev('REPLAY.T');let hit=null;for(let i=0;i<60&&!hit;i++){await step();hit=await ev('MARK.mine()[1].exit')}
-const want=await ev(`chart.getDataList().find(b=>b.timestamp>=${T0}&&b.high>=${sl})`);ok('โดน SL ที่แท่งแรกที่ราคาถึง',hit&&want&&hit.t===want.timestamp&&Math.abs(hit.p-Math.max(sl,want.open))<1e-9&&/โดน SL/.test(await msay()),await msay());await p.screenshot({path:S+'replay-sl.png'});
+const want=await ev(`chart.getDataList().find(b=>b.timestamp>=${T0}&&b.high>=${sl})`);if(!hit)ok('ราคาจำลองลงตลอด ไม่ถึง SL = ยังถืออยู่',!want,JSON.stringify([sl,want]));else ok('โดน SL ที่แท่งแรกที่ราคาถึง',want&&hit.t===want.timestamp&&Math.abs(hit.p-Math.max(sl,want.open))<1e-9&&/โดน SL/.test(await msay()),await msay());await p.screenshot({path:S+'replay-sl.png'});
 {const T=await ev('REPLAY.T');await ev(`REPLAY.begin(${T0})`);await p.waitForFunction('ready');await wait(400);ok('ถอยไปก่อนออก = ไม่โชว์ผล',/ถือไม้ 2|ยังไม่ออก/.test(await msay())&&!/→/.test(await msay()),await msay());ok('far ไม่ถอยตาม',await ev('REPLAY.far')>=T)}
 // เล่นอัตโนมัติ + สลับ TF ระหว่างเล่น
 await p.selectOption('#rSpeed','100');{const T=await ev('REPLAY.T');await p.keyboard.press('Space');await wait(1500);await p.keyboard.press('Space');await wait(300);const U=await ev('REPLAY.T');await wait(500);ok('เล่น/หยุด',U-T>=3e5*4&&await ev('REPLAY.T')===U&&!await ev('REPLAY.playing'),(U-T)/3e5+' แท่ง')}
@@ -35,4 +35,9 @@ ok('ซ่อนแผงราคาสด',await p.isHidden('#side')&&await p.
 await p.click('#rQuit');await p.waitForFunction('ready&&!REPLAY.on');await wait(900);ok('ออกแล้วกลับราคาสด',await ev('barEnd(chart.getDataList().at(-1).timestamp)>Date.now()')&&await p.isHidden('#replayBar')&&!await ev("document.body.classList.contains('replay')"));
 // จุดสิ้นสุด: เดินจนถึงปัจจุบัน
 await tf('M5');await ev("(()=>{const L=chart.getDataList();REPLAY.toggle();REPLAY.begin(L.at(-3).timestamp)})()");await p.waitForFunction('ready');for(let i=0;i<4;i++)await step();ok('หยุดที่แท่งล่าสุดที่ปิดแล้ว',/ถึงแท่งล่าสุด/.test(await say())&&await ev('REPLAY.T<=Date.now()'),await say());await p.click('#rQuit');await wait(500);
+// ย้อนเกินประวัติแท่งเล็ก (MT5 ตอบ error): ยังเดินได้ ไม่ลองซ้ำทุกก้าว
+{const hits=[];let dead=['M1'];await p.route(/api\/bars\?.*before=/,r=>{const f=new URL(r.request().url()).searchParams.get('tf');if(!dead.includes(f))return r.continue();hits.push(f);return r.fulfill({status:503,contentType:'application/json',body:JSON.stringify({detail:'Terminal: Call failed (-1)'})})});
+await tf('H4');await ev('(()=>{const t=chart.getDataList().at(-60).timestamp+36e5;REPLAY.toggle();REPLAY.begin(t)})()');await p.waitForFunction('ready');const T=await ev('REPLAY.T'),z=await ev('chart.getDataList().at(-1)');ok('เก่ากว่าแท่ง 1m กราฟยังขึ้น ไม่มีอนาคต',z.timestamp<T&&hits.length>0,hits.length);
+const n0=hits.length;for(let i=0;i<4;i++)await step();ok('เดินต่อไม่ลองแท่งที่ไม่มีซ้ำ',hits.length===n0&&await ev('REPLAY.T')>T,hits.length-n0);await p.click('#rQuit');await wait(500);
+await p.unroute(/api\/bars\?.*before=/)}
 await wipe();ok('ไม่ส่งออเดอร์',!orders.length,orders.join());log('รวม',bad+' ผิด')});

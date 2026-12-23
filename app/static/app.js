@@ -602,11 +602,35 @@ const cls = c => c == null ? '' : c >= 0 ? 'up' : 'down';
 function renderWatch() {
   $('watch').replaceChildren(...state.watch.map(s => {
     const x = el('button', { textContent: '✕', title: `เอา ${s} ออก`, onclick: e => { e.stopPropagation(); state.watch = state.watch.filter(w => w !== s); save(); renderWatch(); subscribe(); } });
-    const row = el('div', { className: 'w' + (s === state.symbol ? ' on' : ''), tabIndex: 0, onclick: () => setSymbol(s), onkeydown: e => { if (e.key === 'Enter' && e.target === row) setSymbol(s); } },
-      el('b', { textContent: s }), el('span'), el('span'), x);
+    const row = el('div', { className: 'w' + (s === state.symbol ? ' on' : ''), tabIndex: 0, title: 'ลากเพื่อเรียงลำดับ (หรือ Alt+↑ ↓)', onpointerdown: e => dragWatch(e, row), onclick: () => { if (Date.now() - watchMoved > 300) setSymbol(s); },
+      onkeydown: e => { if (e.target !== row) return; if (e.key === 'Enter') setSymbol(s); if (e.altKey && /^Arrow(Up|Down)$/.test(e.key)) { e.preventDefault(); const i = state.watch.indexOf(s), j = i + (e.key === 'ArrowUp' ? -1 : 1); if (j < 0 || j >= state.watch.length) return; state.watch.splice(j, 0, ...state.watch.splice(i, 1)); save(); renderWatch(); $('watch').children[j].focus(); } } },
+      el('b', { textContent: s }), el('span'), el('span'), x, el('i', { className: 'grip', textContent: '⠿' }));
     row.dataset.s = s; return row;
   }));
   updateQuotes();
+}
+// ลากเรียงลำดับ: เมาส์จับตรงไหนของแถวก็ได้ นิ้วจับที่ ⠿ (ที่อื่นไว้เลื่อนรายการ); แถวข้างๆ สลับที่ให้ดูทันที ปล่อยแล้วจำ
+let watchMoved = 0;
+function dragWatch(e, row) {
+  if (e.button || e.target.closest('button') || e.pointerType !== 'mouse' && !e.target.closest('.grip')) return;
+  const box = $('watch'), y0 = e.clientY, top0 = row.offsetTop; let on = false, y = y0, timer = 0;
+  const place = () => {
+    const mid = () => row.offsetTop + row.offsetHeight / 2, want = top0 + (y - y0) + box.scrollTop - from + row.offsetHeight / 2; let k;
+    while ((k = row.nextElementSibling) && want > mid() + k.offsetHeight / 2) box.insertBefore(k, row); // ย้ายแถวข้างๆ ไม่ย้ายแถวที่จับอยู่ ไม่งั้นเมาส์หลุด
+    while ((k = row.previousElementSibling) && want < mid() - k.offsetHeight / 2) box.insertBefore(k, row.nextElementSibling);
+    row.style.transform = `translateY(${want - mid()}px)`;
+  };
+  const from = box.scrollTop, move = m => {
+    y = m.clientY; if (!on && Math.abs(y - y0) < 5) return;
+    if (!on) { on = true; row.setPointerCapture(e.pointerId); row.classList.add('drag'); timer = setInterval(() => { const r = box.getBoundingClientRect(), v = y < r.top + 24 ? -8 : y > r.bottom - 24 ? 8 : 0; if (v) { box.scrollTop += v; place(); } }, 30); }
+    m.preventDefault(); place();
+  };
+  const end = ok => {
+    removeEventListener('pointermove', move); removeEventListener('pointerup', up); removeEventListener('pointercancel', stop); removeEventListener('keydown', esc, true); clearInterval(timer);
+    if (!on) return; watchMoved = Date.now(); if (ok) { state.watch = [...box.children].map(r => r.dataset.s); save(); } renderWatch();
+  };
+  const up = () => end(true), stop = () => end(false), esc = k => { if (k.key === 'Escape') { k.stopPropagation(); end(false); } };
+  addEventListener('pointermove', move); addEventListener('pointerup', up); addEventListener('pointercancel', stop); addEventListener('keydown', esc, true);
 }
 function updateQuotes() {
   document.querySelectorAll('.w').forEach(r => {
@@ -648,11 +672,11 @@ const findSyms = q => {
   const rank = s => { const n = s.name.toLowerCase(); return n === q ? 0 : n.startsWith(q) ? 1 : n.includes(q) ? 2 : 3; };
   return symbols.filter(s => `${s.name} ${s.description}`.toLowerCase().includes(q)).sort((a, b) => rank(a) - rank(b) || b.visible - a.visible);
 };
-const drawSyms = picker($('symInput'), $('symList'), q => { const r = findSyms(q); return r.length || !/[\u0e00-\u0e7f]/.test(q) ? r : findSyms(latin(q)); }, s => {
-  $('symDlg').close();
-  if (!adding) return setSymbol(s.name);
-  if (state.watch.length >= 59) return showError('watchlist เต็ม (59 ตัว)');
-  if (!state.watch.includes(s.name)) { state.watch.push(s.name); save(); renderWatch(); subscribe(); }
+const drawSyms = picker($('symInput'), $('symList'), q => (q => { const r = findSyms(q); return r.length || !/[\u0e00-\u0e7f]/.test(q) ? r : findSyms(latin(q)); })(q).map(s => adding ? { ...s, group: state.watch.includes(s.name) ? '✓ อยู่ในรายการ' : '' } : s), s => {
+  if (!adding) { $('symDlg').close(); return setSymbol(s.name); }
+  if (state.watch.length >= 59 && !state.watch.includes(s.name)) return showError('watchlist เต็ม (59 ตัว)');
+  state.watch.includes(s.name) ? state.watch = state.watch.filter(w => w !== s.name) : state.watch.push(s.name); // เปิดค้างไว้ เลือกได้หลายตัว กดซ้ำ = เอาออก
+  save(); renderWatch(); subscribe(); const at = $('symList').scrollTop; drawSyms(); $('symList').scrollTop = at;
 }, q => [el('p', { textContent: `ไม่พบ "${q}" ในแหล่งราคาที่ใช้อยู่` }), ...(typeof WEB === 'undefined' ? [] : [el('p', { textContent: 'หุ้นไทย TFEX และราคาจาก Exness ใช้ได้ในโปรแกรมที่ลงในคอม (ฟรี)' })]),
   el('button', { className: 'big soft', textContent: 'ดูแหล่งราคาอื่น', onclick: () => { $('symDlg').close(); SETUP.open(); } })]);
 const drawInds = picker($('indInput'), $('indList'), q => INDICATORS.filter(d => !d.off && `${d.label} ${d.desc}`.toLowerCase().includes(q)).sort((a, b) => (b.name === 'MEEKSTORSI') - (a.name === 'MEEKSTORSI')), d => addInd(d.name));

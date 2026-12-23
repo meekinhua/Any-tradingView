@@ -6,13 +6,18 @@ const REPLAY = (() => {
   const BLOCK = 300, cache = new Map(), made = new Set(), SPEED = { 1000: 'ช้า', 350: 'กลาง', 100: 'เร็ว' };
   let on = false, T = 0, far = 0, epoch = 0, open = false, pick = false, playing = false, stepping = false, down = null, note = '', speed = 350, later = 0;
   const now = () => Date.now() + (state.offset ?? 0) * 36e5, ms = tf => TF[tf][1];
-  async function raw(symbol, tf, count, before, need = Infinity) { // ก้อนที่จบในอดีตไม่เปลี่ยนแล้ว เก็บไว้ใช้ซ้ำ; ก้อนที่แตะปัจจุบันใช้ซ้ำได้ถ้าดึงมาหลังเวลาที่ต้องใช้ (need) ไม่งั้นเก็บแค่ 2 วินาที
+  // MT5 ย้อนเกินประวัติที่มี = รอ 5 วิแล้วตอบ error (ไม่ใช่ว่าง) จำไว้ 10 นาที ไม่งั้นช้าทุกก้าว; near = เดินหน้าไปอีกเท่านี้ค่อยลองใหม่
+  const lost = new Map(), noBars = (symbol, tf) => Object.assign(new Error(`ไม่มีแท่ง ${TF[tf][0]} ย้อนไปถึงช่วงนี้`), { gone: true });
+  async function raw(symbol, tf, count, before, need = Infinity, near = 0) { // ก้อนที่จบในอดีตไม่เปลี่ยนแล้ว เก็บไว้ใช้ซ้ำ; ก้อนที่แตะปัจจุบันใช้ซ้ำได้ถ้าดึงมาหลังเวลาที่ต้องใช้ (need) ไม่งั้นเก็บแค่ 2 วินาที
     const past = before <= now(), key = [symbol, tf, count, past ? before : 'live'].join('|'), old = cache.get(key); if (old && (past || old.at >= need || now() - old.at < 2000 && need === Infinity)) return old.job;
-    const job = fetch(`/api/bars?${new URLSearchParams({ symbol, tf, count, ...(past ? { before } : {}) })}`).then(async r => { if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || `HTTP ${r.status}`); return r.json(); });
+    const id = symbol + '|' + tf, g = lost.get(id); if (past && g && before <= g.t + near && Date.now() - g.at < 6e5) throw noBars(symbol, tf);
+    const job = fetch(`/api/bars?${new URLSearchParams({ symbol, tf, count, ...(past ? { before } : {}) })}`).then(async r => { if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || `HTTP ${r.status}`); return r.json(); }).catch(async x => {
+      if (!past || !/Call failed/.test(x.message) || !await fetch(`/api/bars?${new URLSearchParams({ symbol, tf: 'D1', count: 1 })}`).then(r => r.ok, () => false)) throw x; // error อื่น หรือแท่งวันก็ดึงไม่ได้ = พลาดชั่วคราว ไม่ใช่ไม่มีประวัติ
+      lost.set(id, { t: Math.max(before, lost.get(id)?.t ?? 0), at: Date.now() }); throw noBars(symbol, tf); });
     cache.set(key, { at: now(), job }); job.catch(() => cache.delete(key)); if (cache.size > 80) cache.delete(cache.keys().next().value); return job;
   }
   const blockEnd = (tf, t) => (Math.floor(t / (ms(tf) * BLOCK)) + 1) * ms(tf) * BLOCK;
-  const block = (symbol, tf, count, t, need = t) => raw(symbol, tf, Math.min(5000, Math.ceil(count / BLOCK) * BLOCK + BLOCK), blockEnd(tf, t), need);
+  const block = (symbol, tf, count, t, need = t, near = 0) => raw(symbol, tf, Math.min(5000, Math.ceil(count / BLOCK) * BLOCK + BLOCK), blockEnd(tf, t), need, near);
   const sum = (list, timestamp) => list.length ? { timestamp, open: list[0].open, high: Math.max(...list.map(b => b.high)), low: Math.min(...list.map(b => b.low)), close: list.at(-1).close, volume: list.reduce((a, b) => a + b.volume, 0) } : null;
   // ราคาช่วง [from, t) จากแท่งเล็กสุดที่ยังมีประวัติถึง
   async function part(symbol, tf, from, t) {
@@ -21,7 +26,8 @@ const REPLAY = (() => {
       return sum(rest ? [...days, rest] : days, from);
     }
     for (const f of ['M1', 'M5', 'M15', 'M30', 'H1']) { if (ms(f) >= ms(tf)) break;
-      const list = (await block(symbol, f, Math.ceil((t - from) / ms(f)) + 2, t)).filter(b => b.timestamp >= from && b.timestamp + ms(f) <= t); if (list.length) return sum(list, from); }
+      const got = await block(symbol, f, Math.ceil((t - from) / ms(f)) + 2, t, t, t % 3e5 ? 0 : 2592e5).catch(x => { if (x.gone) return []; throw x; }); // เวลาลงตัว 5 นาที: แท่ง 5m ให้ราคาเท่าแท่ง 1m
+      const list = got.filter(b => b.timestamp >= from && b.timestamp + ms(f) <= t); if (list.length) return sum(list, from); }
     return null; // ไม่มีข้อมูลละเอียดพอ: ไม่โชว์แท่งนั้น ดีกว่าโชว์อนาคต
   }
   async function bars({ symbol, tf, count = 1500, before }) {
