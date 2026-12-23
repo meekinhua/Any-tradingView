@@ -92,7 +92,7 @@ jobs:
 
   mac-try:
     needs: mac
-    runs-on: macos-15-intel
+    runs-on: macos-latest
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
@@ -115,9 +115,10 @@ jobs:
           test -x "$RUNNER_TEMP/Any TradingView.command"
           "$ATV_DIR/python/bin/python3" -X utf8 "$ATV_DIR/app/boot.py" --no-update --selftest
 
-  mac-m:
+  # เครื่อง Intel ของ GitHub หายาก บางวันไม่มีให้เลย จึงเป็นตัวเสริม ไม่ขวางการปล่อย
+  mac-intel:
     needs: mac
-    runs-on: macos-latest
+    runs-on: macos-15-intel
     timeout-minutes: 20
     continue-on-error: true
     steps:
@@ -128,10 +129,10 @@ jobs:
           name: mac
       - *try
 
-  # ลองบน Mac แล้วพัง = ไม่ปล่อย, หาเครื่อง Mac ไม่ได้ (cancelled) = ปล่อยได้ เพราะ Windows และชุดเทสผ่านแล้ว
+  # ลองบน Mac แล้วพัง = ไม่ปล่อย
   release:
     needs: [version, windows, mac, mac-try]
-    if: always() && github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && needs.windows.result == 'success' && needs.mac.result == 'success' && contains(fromJSON('["success", "cancelled"]'), needs.mac-try.result)
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     concurrency: release
     permissions:
@@ -161,7 +162,7 @@ jobs:
       id-token: write
     environment:
       name: github-pages
-      url: ${{ steps.d.outputs.page_url }}
+      url: ${{ steps.d.outputs.page_url || steps.again.outputs.page_url }}
     steps:
       - uses: actions/checkout@v7
       - run: python3 tools/build_web.py dist/web
@@ -169,4 +170,11 @@ jobs:
         with:
           path: dist/web
       - id: d
+        uses: actions/deploy-pages@v5
+        continue-on-error: true
+      # GitHub บางครั้งยังหาไฟล์ที่เพิ่งอัปโหลดไม่เจอ รอแล้วลองอีกครั้ง
+      - if: steps.d.outcome == 'failure'
+        run: sleep 45
+      - id: again
+        if: steps.d.outcome == 'failure'
         uses: actions/deploy-pages@v5
