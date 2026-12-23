@@ -30,12 +30,13 @@ const SETUP = (() => {
 
   function drawPick() {
     const best = info.mt5.supported ? { mt5: 'แนะนำ', futures: 'ไม่ต้องสมัคร' } : { futures: 'แนะนำ' };
+    const cards = info.sources.map(s => el('button', { className: 'pick', onclick: () => { if (s.name !== 'mt5' && !s.fields?.length && !s.file) return use(s.name); view = s.name; draw(); } },
+        el('b', { textContent: s.name === 'mt5' ? 'ทองและค่าเงิน ราคาจริง (Exness)' : s.label }), el('span', { textContent: s.name === 'mt5' ? 'ใช้บัญชีเดโมฟรี ตั้งครั้งเดียว มีบอกทีละขั้น ใช้ MT5 ของโบรกเกอร์อื่นก็ได้' : s.desc }),
+        ...(info.source && s.name === info.using ? [el('em', { textContent: 'ใช้อยู่' })] : best[s.name] ? [el('em', { textContent: best[s.name] })] : s.custom ? [el('em', { textContent: 'ของฉัน' })] : [])));
+    const more = info.web ? Object.entries(MORE).map(([k, m]) => el('button', { className: 'pick', onclick: () => { view = k; draw(); } }, el('b', { textContent: m.title }), el('span', { textContent: m.desc }), el('em', { className: 'soft', textContent: 'ดูวิธี' }))) : [], end = info.sources.findIndex(s => s.file || s.name === 'demo'), cut = end < 0 ? cards.length : end; // ของจริงก่อน ไฟล์และราคาจำลองไว้ท้าย
     $('srcTitle').textContent = info.source ? 'แหล่งราคา' : 'ยินดีต้อนรับ ใช้ราคาจากไหนดี';
     $('srcBody').replaceChildren(el('div', { id: 'srcErr', role: 'alert' }),
-      ...info.sources.map(s => el('button', { className: 'pick', onclick: () => { if (s.name !== 'mt5' && !s.fields?.length && !s.file) return use(s.name); view = s.name; draw(); } },
-        el('b', { textContent: s.name === 'mt5' ? 'ทองและค่าเงิน ราคาจริง (Exness)' : s.label }), el('span', { textContent: s.name === 'mt5' ? 'ใช้บัญชีเดโมฟรี ตั้งครั้งเดียว มีบอกทีละขั้น ใช้ MT5 ของโบรกเกอร์อื่นก็ได้' : s.desc }),
-        ...(info.source && s.name === info.using ? [el('em', { textContent: 'ใช้อยู่' })] : best[s.name] ? [el('em', { textContent: best[s.name] })] : s.custom ? [el('em', { textContent: 'ของฉัน' })] : []))),
-      ...(info.web ? [el('a', { className: 'pick', href: `https://github.com/${info.repo}#readme`, target: '_blank', rel: 'noopener noreferrer' }, el('b', { textContent: 'ราคาจาก Exness / MT5' }), el('span', { textContent: 'ต้องลงตัวโปรแกรมใน Windows (ดับเบิลคลิกครั้งเดียว) กดดูวิธี' }))] : info.mt5.supported ? [] : [el('p', { className: 'tiny', textContent: 'ราคาทองจาก Exness ต่อได้เฉพาะ Windows เพราะตัวเชื่อมของ MT5 ไม่มีบน Mac' })]),
+      ...cards.slice(0, cut), ...more, ...cards.slice(cut), ...(info.web || info.mt5.supported ? [] : [el('p', { className: 'tiny', textContent: 'ราคาทองจาก Exness ต่อได้เฉพาะ Windows เพราะตัวเชื่อมของ MT5 ไม่มีบน Mac' })]),
       ...[...info.errors, ...customErrors].map(t => el('p', { className: 'tiny', textContent: '⚠ ' + t })),
       el('p', { className: 'tiny' }, 'เปลี่ยนทีหลังได้ที่ปุ่ม "แหล่งราคา" ด้านบน · อยากต่อแหล่งอื่น ', link('ดูวิธีต่อเอง', guide('docs/CUSTOM.md')), info.web ? ' · หน้านี้รันใน browser ของคุณ ดึงราคาตรงจากต้นทาง ค่าที่ตั้งและพอร์ตจำลองอยู่ในเครื่องนี้เท่านั้น' : ''));
   }
@@ -62,6 +63,24 @@ const SETUP = (() => {
       ...(s.fields.some(f => f.saved) ? [el('button', { className: 'tiny', textContent: 'ลบข้อมูลล็อกอินที่บันทึกไว้', onclick: async () => { await post('source/forget', { name: s.name }).catch(() => {}); await get(); draw(); } })] : []),
       el('p', { className: 'tiny', textContent: 'ข้อมูลล็อกอินเก็บในเครื่องนี้เท่านั้น' + (s.custom ? ' · แหล่งนี้มาจากไฟล์ใน custom ใส่รหัสเฉพาะไฟล์ที่เชื่อใจ' : '') }));
   }
+  // รุ่นเว็บ: แหล่งที่ต้องใช้โปรแกรมในคอม บอกวิธีในหน้านี้เลย
+  const MORE = {
+    'more-thai': { title: 'หุ้นไทย ดัชนี SET และ TFEX', desc: 'ใช้บนเว็บและมือถือไม่ได้ ต้องลงโปรแกรมในคอม (ฟรี) กดดูวิธี', why: 'แหล่งราคาหุ้นไทยไม่ยอมให้หน้าเว็บดึงราคาตรงๆ จึงต้องใช้โปรแกรมในคอม Windows หรือ Mac',
+      pick: () => [el('div', {}, el('b', { textContent: 'หุ้นไทย ดัชนี SET (ราคาช้า)' }), ' กดแล้วใช้ได้เลย ไม่ต้องสมัคร ราคาช้า 15-30 นาที ไม่มี TFEX'),
+        el('div', {}, el('b', { textContent: 'หุ้นไทย TFEX ราคาจริง (Settrade)' }), ' ต้องมีบัญชีโบรกเกอร์ไทยที่รองรับและกุญแจของคุณเอง ', link('ดูโบรกเกอร์ที่รองรับ', 'https://developer.settrade.com/open-api/document/broker-list'))] },
+    'more-mt5': { title: 'ราคาจาก Exness / MT5', desc: 'ใช้บนเว็บและมือถือไม่ได้ ต้องลงโปรแกรมใน Windows (ฟรี) กดดูวิธี', win: true, why: 'ราคามาจากโปรแกรม MT5 ในเครื่อง หน้าเว็บต่อเข้าไปไม่ได้ และตัวเชื่อม MT5 มีเฉพาะ Windows',
+      pick: () => [el('div', {}, el('b', { textContent: 'ทองและค่าเงิน ราคาจริง (Exness)' }), ' แล้วทำตามหน้าจอ 4 ข้อ ใช้บัญชีเดโมฟรี')] },
+  };
+  function drawMore(m) {
+    const step = (n, title, ...kids) => el('div', { className: 'step' }, el('i', { textContent: n }), el('b', { textContent: title }), el('div', {}, ...kids)), home = `https://github.com/${info.repo}`;
+    $('srcTitle').textContent = m.title;
+    $('srcBody').replaceChildren(el('div', { id: 'srcErr', role: 'alert' }), el('p', { textContent: m.why }),
+      step(1, 'ลงโปรแกรมในคอม', link('โหลดตัวติดตั้ง Windows', `${home}/releases/latest/download/AnyTradingView-Setup-Windows.bat`, 'big'), el('div', { className: 'tiny', textContent: 'ดับเบิลคลิกไฟล์ที่โหลดมา รอ 1-2 นาที · ถ้าขึ้นหน้าสีฟ้า กด More info แล้วกด Run anyway' }),
+        ...(m.win ? [] : [el('div', {}, link('ใช้ Mac: ดูวิธีลง', `${home}#mac`))])),
+      step(2, 'เปิดโปรแกรม แล้วกดปุ่ม "แหล่งราคา" ด้านบน', el('div', { className: 'tiny', textContent: 'เปิดครั้งแรกหน้านี้ขึ้นมาให้เอง' })),
+      step(3, 'เลือกแหล่ง', ...m.pick()),
+      el('button', { className: 'big soft', textContent: 'ย้อนกลับ', onclick: () => { view = 'pick'; draw(); } }));
+  }
   // รุ่นเว็บ: เลือกไฟล์ CSV จากเครื่อง
   function drawFile(s) {
     $('srcTitle').textContent = s.label; const say = t => { $('srcErr').textContent = t; };
@@ -70,7 +89,7 @@ const SETUP = (() => {
       el('button', { className: 'big', textContent: 'ใช้ไฟล์ที่เคยเลือกไว้', onclick: () => use(s.name) }), el('button', { className: 'big soft', textContent: 'ลบไฟล์ที่เก็บไว้', onclick: () => WEB.clearFiles().then(() => say('ลบแล้ว'), x => say(x.message)) }), el('button', { className: 'big soft', textContent: 'ย้อนกลับ', onclick: () => { view = 'pick'; draw(); } }),
       el('p', { className: 'tiny', textContent: 'ไฟล์อ่านและเก็บใน browser เครื่องนี้ ไม่ถูกส่งไปไหน' }));
   }
-  function draw() { const s = info.sources.find(x => x.name === view); view === 'mt5' ? drawMt5() : s?.file ? drawFile(s) : s?.fields?.length ? drawLogin(s) : drawPick(); }
+  function draw() { const s = info.sources.find(x => x.name === view); view === 'mt5' ? drawMt5() : MORE[view] ? drawMore(MORE[view]) : s?.file ? drawFile(s) : s?.fields?.length ? drawLogin(s) : drawPick(); }
   async function open(v = 'pick') {
     view = v; try { await get(); } catch { return showError('โปรแกรมปิดอยู่ ดับเบิลคลิกไอคอน Any TradingView อีกครั้ง'); }
     draw(); if (!$('srcDlg').open) $('srcDlg').showModal(); clearInterval(timer);

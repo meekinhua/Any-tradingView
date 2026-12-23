@@ -82,7 +82,7 @@ def contracts(base, today=None):
 
 class Settrade(Thai):
     name, label = "settrade", "หุ้นไทย TFEX ราคาจริง (Settrade)"
-    desc = "ต้องมีบัญชีโบรกเกอร์ไทยที่รองรับ แล้วสร้างกุญแจเองในหน้า Streaming ใช้ดูราคาอย่างเดียว ไม่ส่งคำสั่งซื้อขาย · กุญแจ 1 ชุดใช้ได้ทีละโปรแกรม ถ้ามีบอตใช้กุญแจนี้อยู่ บอตจะหลุด"
+    desc = "ทดลอง: ยังไม่มีใครยืนยันกับระบบจริง · ต้องมีบัญชีโบรกเกอร์ไทยที่รองรับ แล้วสร้างกุญแจเองในหน้า Streaming ใช้ดูราคาอย่างเดียว ไม่ส่งคำสั่งซื้อขาย · กุญแจ 1 ชุดใช้ได้ทีละโปรแกรม ถ้ามีบอตใช้กุญแจนี้อยู่ บอตจะหลุด"
     signup = "https://developer.settrade.com/open-api/document/broker-list"
     fields = [{"key": "app_id", "label": "App ID"}, {"key": "secret", "label": "App Secret", "secret": True}, {"key": "app_code", "label": "App Code", "hint": "ตามที่หน้าสร้างกุญแจบอก"},
               {"key": "broker", "label": "Broker ID", "hint": "เลข 3 ตัวของโบรกเกอร์ เช่น 023"}, {"key": "more", "label": "ชื่อที่อยากเพิ่ม คั่นด้วย ,", "optional": True}]
