@@ -177,8 +177,11 @@ def shortcut():
     if sys.platform == "win32":
         # ส่ง path ผ่าน environment ชื่อโฟลเดอร์ภาษาไทยหรือมีเครื่องหมายแปลกจึงไม่มีผล
         script = ("$d=if($env:ATV_DESKTOP){$env:ATV_DESKTOP}else{[Environment]::GetFolderPath('Desktop')};"
-                  "$s=(New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path $d 'Any TradingView.lnk'));"
-                  "$s.TargetPath=Join-Path $env:ATV_ROOT 'start-windows.bat';$s.WorkingDirectory=$env:ATV_ROOT;"
+                  "$w=New-Object -ComObject WScript.Shell;$s=$w.CreateShortcut((Join-Path $d 'Any TradingView.lnk'));"
+                  # รุ่นเว็บที่ลงผ่าน Chrome/Edge ใช้ชื่อเดียวกัน: ไม่ทับของเขา ใช้ชื่ออื่นแทน
+                  "if($s.TargetPath -and $s.TargetPath -notlike '*\\start-windows.bat'){$s=$w.CreateShortcut((Join-Path $d 'Any TradingView PC.lnk'))};"
+                  # เปิดไอคอนเดิมมาแก้ ค่าเก่าจะติดมาด้วยถ้าไม่ล้าง
+                  "$s.Arguments='';$s.TargetPath=Join-Path $env:ATV_ROOT 'start-windows.bat';$s.WorkingDirectory=$env:ATV_ROOT;"
                   "$s.IconLocation=(Join-Path $env:ATV_ROOT 'app\\icon.ico');$s.WindowStyle=7;$s.Save()")
         done = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", script], env={**os.environ, "ATV_ROOT": str(ROOT)}).returncode == 0
     else:
@@ -224,6 +227,11 @@ def main():
     for stream in (sys.stdout, sys.stderr):
         stream.reconfigure(encoding="utf-8", errors="replace")
     args = sys.argv[1:]
+    # 1.2.1 เขียนทับไอคอนของรุ่นเว็บแล้วค่าของ Chrome ติดมา โปรแกรมเลยเปิดไม่ขึ้น: ทิ้งค่านั้นและซ่อมไอคอน
+    stray = [a for a in args if a.startswith(("--profile-directory", "--app-"))]
+    args = [a for a in args if a not in stray]
+    if stray and sys.platform == "win32":
+        shortcut()
     if "--shortcut" in args:
         return shortcut() if install(APP) else 1
     # หาตัวที่เปิดค้างอยู่ก่อนอัปเดต ไม่งั้นจะสลับไฟล์ใต้โปรแกรมที่กำลังรัน

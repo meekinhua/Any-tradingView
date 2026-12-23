@@ -128,3 +128,41 @@ def test_restart_button_installs_the_new_version(world, tmp_path):
             subprocess.run(["taskkill", "/T", "/F", "/PID", str(p.pid)], capture_output=True)
         else:
             os.killpg(p.pid, 15)
+
+
+BOOT = Path(__file__).parents[1] / "app" / "boot.py"
+CHROME = '--profile-directory="Profile 3" --app-id=abcdefghijklmnop'
+windows = pytest.mark.skipif(sys.platform != "win32", reason="ไอคอน .lnk มีเฉพาะ Windows")
+
+
+def lnk(path, target=None, arguments=""):
+    """อ่านไอคอน หรือสร้างใหม่ถ้าให้ target -> (ปลายทาง, ค่าที่ส่ง)"""
+    make = "$s.TargetPath=$env:T;$s.Arguments=$env:A;$s.Save();" if target else ""
+    out = subprocess.run(["powershell", "-NoProfile", "-Command", f"$s=(New-Object -ComObject WScript.Shell).CreateShortcut($env:L);{make}$s.TargetPath;'|'+$s.Arguments"],
+                         env={**os.environ, "L": str(path), "T": str(target or ""), "A": arguments}, capture_output=True, text=True, check=True).stdout
+    a, b = out.split("|", 1)
+    return a.strip(), b.strip()
+
+
+@windows
+def test_shortcut_leaves_the_web_app_icon_alone(tmp_path):
+    chrome = tmp_path / "chrome_proxy.exe"
+    chrome.write_bytes(b"")
+    lnk(tmp_path / "Any TradingView.lnk", chrome, CHROME)
+    for _ in range(2):  # ลงซ้ำได้ ไม่งอกไอคอนเพิ่ม
+        subprocess.run([sys.executable, "-X", "utf8", BOOT, "--shortcut"], env={**os.environ, "ATV_DESKTOP": str(tmp_path)}, check=True)
+    assert lnk(tmp_path / "Any TradingView.lnk") == (str(chrome), CHROME)
+    assert lnk(tmp_path / "Any TradingView PC.lnk") == (str(BOOT.parents[1] / "start-windows.bat"), "")
+    assert len(list(tmp_path.glob("*.lnk"))) == 2
+
+
+@windows
+def test_broken_icon_opens_and_is_repaired(tmp_path):
+    """ไอคอนที่ 1.2.1 ทำเสีย: ค่าของ Chrome ติดอยู่ โปรแกรมต้องเปิดได้และล้างค่านั้นออก"""
+    icon = tmp_path / "Any TradingView.lnk"
+    lnk(icon, BOOT.parents[1] / "start-windows.bat", CHROME)
+    r = subprocess.run([sys.executable, "-X", "utf8", BOOT, "--profile-directory=Profile 3", "--app-id=abcdefghijklmnop", "--no-update", "--selftest"],
+                       env={**os.environ, "ATV_DESKTOP": str(tmp_path)}, capture_output=True, text=True, encoding="utf-8")
+    assert r.returncode == 0 and "selftest ok" in r.stdout, r.stdout + r.stderr
+    assert lnk(icon) == (str(BOOT.parents[1] / "start-windows.bat"), "")
+    assert [p.name for p in tmp_path.glob("*.lnk")] == [icon.name]
