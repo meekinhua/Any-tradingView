@@ -69,10 +69,29 @@ jobs:
             dist/*.bat
           if-no-files-found: error
 
-  # เครื่อง Mac ชิป M ของ GitHub คิวยาวจนโดนยกเลิกบ่อย จึงสร้างและลองบน Intel แล้วลองบนชิป M แยก ไม่ขวางการปล่อยรุ่น
+  # เครื่อง Mac ของ GitHub หายากจนงานโดนยกเลิกบ่อย จึงสร้างไฟล์บน Linux แล้วค่อยลองบน Mac จริง
   mac:
     needs: [test, version]
     if: needs.version.outputs.new == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - run: python -X utf8 tools/build_release.py mac-arm64 mac-x64
+      - run: cp install-mac.sh dist/
+      - uses: actions/upload-artifact@v7
+        with:
+          name: mac
+          path: |
+            dist/*.tar.gz
+            dist/install-mac.sh
+          if-no-files-found: error
+
+  mac-try:
+    needs: mac
     runs-on: macos-15-intel
     timeout-minutes: 30
     steps:
@@ -83,8 +102,10 @@ jobs:
       - run: python -m pip install -q -r app/requirements.txt pytest httpx
       - run: python -X utf8 -m pytest -q tests
       - run: node tests/pine-check.js
-      - run: python -X utf8 tools/build_release.py mac-arm64 mac-x64
-      - run: cp install-mac.sh dist/
+      - uses: actions/download-artifact@v8
+        with:
+          path: dist
+          name: mac
       - &try
         name: ลองติดตั้งด้วยไฟล์ที่ผู้ใช้จะได้
         run: |
@@ -93,13 +114,6 @@ jobs:
           bash install-mac.sh
           test -x "$RUNNER_TEMP/Any TradingView.command"
           "$ATV_DIR/python/bin/python3" -X utf8 "$ATV_DIR/app/boot.py" --no-update --selftest
-      - uses: actions/upload-artifact@v7
-        with:
-          name: mac
-          path: |
-            dist/*.tar.gz
-            dist/install-mac.sh
-          if-no-files-found: error
 
   mac-m:
     needs: mac
@@ -114,9 +128,10 @@ jobs:
           name: mac
       - *try
 
+  # ลองบน Mac แล้วพัง = ไม่ปล่อย, หาเครื่อง Mac ไม่ได้ (cancelled) = ปล่อยได้ เพราะ Windows และชุดเทสผ่านแล้ว
   release:
-    needs: [version, windows, mac]
-    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    needs: [version, windows, mac, mac-try]
+    if: always() && github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && needs.windows.result == 'success' && needs.mac.result == 'success' && contains(fromJSON('["success", "cancelled"]'), needs.mac-try.result)
     runs-on: ubuntu-latest
     concurrency: release
     permissions:
