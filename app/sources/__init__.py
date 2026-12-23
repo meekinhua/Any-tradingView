@@ -37,6 +37,7 @@ class Source:
     desc = ""        # คำอธิบายสั้นๆ
     offset = 0       # เวลาของแท่งห่างจาก UTC กี่ชั่วโมง (0 = UTC)
     money = "USD"
+    late = ""        # ราคาไม่ real-time: บอกตรงๆ เช่น "ราคาช้า 15 นาที" หน้าเว็บขึ้นแถบเตือนให้
     # แหล่งที่ต้องล็อกอิน: บอกว่าต้องใช้อะไรบ้าง หน้าเว็บสร้างช่องกรอกให้ ค่าที่กรอกอยู่ใน self.login ก่อนเรียก connect()
     #   [{"key": "app_id", "label": "App ID"}, {"key": "secret", "label": "รหัสลับ", "secret": True}, {"key": "otp", "label": "OTP", "once": True}]
     #   secret = ซ่อนตัวอักษร, once = ถามทุกครั้ง ไม่เก็บ
@@ -66,7 +67,7 @@ class Source:
         """เรียกครั้งเดียวก่อนใช้: ล็อกอิน เปิด websocket ฯลฯ พลาดให้ raise ProviderError("ข้อความที่ผู้ใช้เข้าใจ")"""
 
     def status(self):
-        return {"provider": self.name, "connected": True, "label": self.label or self.name}
+        return {"provider": self.name, "connected": True, "label": self.label or self.name, "late": self.late}
 
     def close(self):
         pass

@@ -12,19 +12,13 @@ jobs:
   test:
     runs-on: windows-latest
     timeout-minutes: 20
-    steps: &test
+    steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
       - run: python -m pip install -q -r app/requirements.txt pytest httpx
       - run: python -X utf8 -m pytest -q tests
-
-  # แยกจาก test เพราะเครื่อง Mac ของ GitHub คิวยาวบางวัน รุ่นเว็บไม่ต้องรอ
-  test-mac:
-    runs-on: macos-latest
-    timeout-minutes: 20
-    steps: *test
 
   version:
     runs-on: ubuntu-latest
@@ -74,32 +68,29 @@ jobs:
             dist/*.bat
           if-no-files-found: error
 
+  # เครื่อง Mac ชิป M ของ GitHub คิวยาวจนโดนยกเลิกบ่อย จึงสร้างและลองบน Intel แล้วลองบนชิป M แยก ไม่ขวางการปล่อยรุ่น
   mac:
-    needs: [test, test-mac, version]
+    needs: [test, version]
     if: needs.version.outputs.new == 'true'
-    runs-on: macos-latest
-    timeout-minutes: 20
+    runs-on: macos-15-intel
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
+      - run: python -m pip install -q -r app/requirements.txt pytest httpx
+      - run: python -X utf8 -m pytest -q tests
       - run: python -X utf8 tools/build_release.py mac-arm64 mac-x64
-      - name: ลองติดตั้งด้วยไฟล์ที่ผู้ใช้จะได้ (Apple silicon)
+      - run: cp install-mac.sh dist/
+      - &try
+        name: ลองติดตั้งด้วยไฟล์ที่ผู้ใช้จะได้
         run: |
-          export ATV_DIR="$RUNNER_TEMP/ลอง ติดตั้ง" ATV_DESKTOP="$RUNNER_TEMP" ATV_NOSTART=1 ATV_URL="file://$PWD/dist/AnyTradingView-Mac-arm64.tar.gz"
+          arch=$([ "$(uname -m)" = arm64 ] && echo arm64 || echo x64)
+          export ATV_DIR="$RUNNER_TEMP/ลอง ติดตั้ง" ATV_DESKTOP="$RUNNER_TEMP" ATV_NOSTART=1 ATV_URL="file://$PWD/dist/AnyTradingView-Mac-$arch.tar.gz"
           bash install-mac.sh
           test -x "$RUNNER_TEMP/Any TradingView.command"
           "$ATV_DIR/python/bin/python3" -X utf8 "$ATV_DIR/app/boot.py" --no-update --selftest
-      - name: ลองรุ่น Intel ผ่าน Rosetta
-        run: |
-          softwareupdate --install-rosetta --agree-to-license >/dev/null 2>&1 || true
-          if arch -x86_64 /usr/bin/true 2>/dev/null; then
-            arch -x86_64 dist/build/mac-x64/AnyTradingView/python/bin/python3 -X utf8 dist/build/mac-x64/AnyTradingView/app/boot.py --no-update --selftest
-          else
-            echo "::warning::เครื่องนี้ไม่มี Rosetta รุ่น Intel ยังไม่ได้ลองเปิด"
-          fi
-      - run: cp install-mac.sh dist/
       - uses: actions/upload-artifact@v7
         with:
           name: mac
@@ -107,6 +98,19 @@ jobs:
             dist/*.tar.gz
             dist/install-mac.sh
           if-no-files-found: error
+
+  mac-m:
+    needs: mac
+    runs-on: macos-latest
+    timeout-minutes: 20
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          path: dist
+          name: mac
+      - *try
 
   release:
     needs: [version, windows, mac]

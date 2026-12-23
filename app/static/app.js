@@ -31,7 +31,7 @@ async function api(path, params = {}) {
 
 /* ---------- กราฟ ---------- */
 function applyStyle() {
-  document.documentElement.dataset.theme = state.theme;
+  document.documentElement.dataset.theme = state.theme; document.querySelector('meta[name=theme-color]')?.setAttribute('content', state.theme === 'dark' ? '#131722' : '#ffffff');
   const dark = state.theme === 'dark', up = dark ? '#26a69a' : '#089981', down = dark ? '#ef5350' : '#f23645';
   const text = dark ? '#b2b5be' : '#131722', grid = dark ? '#1f2430' : '#f0f3fa', axis = dark ? '#2a2e39' : '#e0e3eb', tag = dark ? '#363a45' : '#131722';
   const axisStyle = { axisLine: { color: axis }, tickLine: { color: axis }, tickText: { color: text } };
@@ -146,7 +146,7 @@ function connect() {
     m.quotes.forEach(q => { quotes[q.symbol] = q; });
     updateQuotes();
     if (m.offset != null && m.offset !== state.offset) { state.offset = m.offset; applyTz(); save(); }
-    $('conn').className = m.error ? '' : 'ok'; $('conn').textContent = m.error || 'ราคา real-time';
+    $('conn').className = m.error ? '' : 'ok'; $('conn').textContent = m.error || m.late || 'ราคา real-time';
     if (REPLAY.on || !ready || m.symbol !== state.symbol || m.tf !== state.tf || !m.bars.length) return;
     const list = chart.getDataList(), last = list[list.length - 1];
     if (!last || m.bars[0].timestamp > last.timestamp) return load(); // ขาดช่วง เช่น เครื่องเพิ่งตื่นจาก sleep
@@ -670,7 +670,7 @@ function bind() {
 async function start() {
   try {
     const [st, sy] = [await api('status'), await api('symbols')];
-    symbols = sy; SETUP.enter(st.provider); if (!provider) { provider = st.provider; TRADE.init(provider); } $('demoBar').hidden = st.provider !== 'demo'; showError('');
+    symbols = sy; SETUP.enter(st.provider); if (!provider) { provider = st.provider; TRADE.init(provider); } $('demoBar').hidden = st.provider !== 'demo' && !st.late; if (st.late) $('demoText').textContent = `${st.late}: ไว้ดูกราฟย้อนหลัง ไม่ใช่ราคาตอนนี้`, $('demoFix').textContent = 'เปลี่ยนแหล่งราคา'; showError('');
   } catch (e) { showError(e.message === 'Failed to fetch' ? 'โปรแกรมปิดอยู่ ดับเบิลคลิกไอคอน Any TradingView อีกครั้ง' : e.message, e.message !== 'Failed to fetch'); return void setTimeout(start, 3000); }
   if (!symbols.length) return showError('แหล่งราคานี้ยังไม่มีรายชื่อ symbol', true);
   const shown = symbols.filter(s => s.visible);

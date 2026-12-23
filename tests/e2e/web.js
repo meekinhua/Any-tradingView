@@ -19,7 +19,7 @@ const api=(path,body)=>ev(`fetch('/api/${path}',${body?`{method:'POST',headers:{
 const a=await api('trade/order',{...lot,key:'k1'}),b=await api('trade/order',{...lot,key:'k1'});let t=await api('trade');ok('ซื้อพอร์ตจำลอง กดซ้ำไม่ซ้อน',a.ok&&a.id===b.id&&t.positions.length===1&&Math.abs(t.equity-1e4)<50,t.equity);
 ok('SL ผิดฝั่งถูกปฏิเสธ',/SL ต้องต่ำกว่า/.test((await api('trade/order',{...lot,key:'k2',sl:1e6})).detail));ok('โหมด MT5 ไม่มีบนเว็บ',!(await api('trade/order',{...lot,mode:'mt5',key:'k3'})).ok);
 await p.reload();await p.waitForFunction('ready');ok('พอร์ตอยู่ครบหลังรีเฟรช',(await api('trade')).positions.length===1);await api('trade/close',{mode:'paper',key:'k4',id:a.id});t=await api('trade');ok('ปิดไม้',t.positions.length===0&&(await ev("fetch('/api/trade/history').then(r=>r.json())")).length===1,t.balance);
-await p.click('#helpBtn');await wait();ok('วิธีใช้ของรุ่นเว็บ',/ติดตั้งแอป/.test(await p.textContent('#helpBody'))&&!/MT5 เดโม/.test(await p.textContent('#helpBody')));await p.screenshot({path:S+'web-help.png'});await p.keyboard.press('Escape');
+await p.click('#helpBtn');await wait();ok('วิธีใช้ของรุ่นเว็บ',/กดปุ่ม 📲 ติดตั้ง/.test(await p.textContent('#helpBody'))&&!/MT5 เดโม/.test(await p.textContent('#helpBody')));await p.screenshot({path:S+'web-help.png'});await p.keyboard.press('Escape');
 await p.click('#srcBtn');await wait();await p.screenshot({path:S+'web-src.png'});await p.keyboard.press('Escape');
 await p.setViewportSize({width:390,height:780});await wait();ok('มือถือไม่ล้นจอ',await ev('document.documentElement.scrollWidth<=innerWidth'));await p.screenshot({path:S+'web-390.png'});
 ok('ติดต่อเฉพาะต้นทางราคา',[...hosts].every(h=>/(^|\.)(binance\.vision|binance\.com|bitkub\.com)$/.test(h)),[...hosts].join());

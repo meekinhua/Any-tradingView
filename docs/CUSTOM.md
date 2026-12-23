@@ -94,6 +94,8 @@ class MyApi(Source):
         return {"symbol": symbol, "bid": p, "ask": p, "price": p, "prev": None}
 ```
 
+ราคาไม่ real-time ให้ใส่ `late = "ราคาช้า 15 นาที"` หน้าเว็บจะขึ้นแถบเตือน  เวลาแท่งไม่ใช่ UTC ให้ใส่ `offset` (ไทย = 7)
+
 ของช่วยที่มีให้: `self.get_json` (โหลด JSON), `self.cached(key, วินาที, fn)` (กันถามถี่), `self.resample(bars, tf)` (รวมเป็น TF ใหญ่), `Pipe` (ราคาสดผ่าน websocket ต่อใหม่เองเมื่อหลุด)
 
 ### แหล่งที่ต้องล็อกอินหรือใช้ API key
@@ -111,7 +113,8 @@ class MyApi(Source):
 | ไฟล์ CSV | ข้อมูลอะไรก็ได้ | วางใน `custom/csv` |
 | [ccxt](https://github.com/ccxt/ccxt) | ตลาดคริปโตจำนวนมาก | เพิ่ม `ccxt` ใน `custom/requirements.txt` แล้วเรียก `fetch_ohlcv` |
 | Interactive Brokers | หุ้นและฟิวเจอร์สทั่วโลก | ใช้ TWS API ต่อกับโปรแกรม TWS ที่เปิดในเครื่อง |
-| Settrade Open API | หุ้นไทย, TFEX | ต้องมีบัญชีโบรกเกอร์ที่รองรับ ขอ API key แล้วใช้แบบ `fields` |
+| Settrade Open API | หุ้นไทย, TFEX ราคา real-time | มีในตัว ใส่กุญแจจากโบรกเกอร์ ไฟล์ต้นแบบของแหล่งที่ต้องล็อกอิน: `app/sources/settrade.py` |
+| Yahoo Finance | หุ้นไทย ดัชนี SET ราคาช้า | มีในตัว (`app/sources/yahoo_thai.py`) |
 
 ก่อนต่อที่ไหน อ่านเงื่อนไขการใช้ข้อมูลของเจ้านั้นก่อน โดยเฉพาะเรื่องการเผยแพร่ต่อ
 

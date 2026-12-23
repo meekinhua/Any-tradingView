@@ -12,7 +12,7 @@ OUT = Path(sys.argv[1]) if len(sys.argv) > 1 else ROOT / "dist" / "web"
 def main():
     shutil.rmtree(OUT, ignore_errors=True)
     shutil.copytree(ROOT / "app" / "static", OUT)
-    for f in ("sources.js", "backend.js"):
+    for f in ("sources.js", "backend.js", "install.js"):
         shutil.copy(ROOT / "web" / f, OUT / f)
     config = json.loads((ROOT / "app" / "config.json").read_text("utf-8"))
     info = {"version": (ROOT / "app" / "VERSION").read_text("utf-8").strip(), "repo": config["repo"], "exness_link": config["exness_link"],
@@ -23,14 +23,17 @@ def main():
     custom = '<script src="custom/list.js"></script>'
     first = '<script src="vendor/klinecharts.min.js">'
     assert html.count(head) == html.count(custom) == html.count(first) == 1
-    html = html.replace(head, '<link rel="icon" href="icon-192.png"><link rel="apple-touch-icon" href="icon-192.png"><link rel="manifest" href="app.webmanifest"><meta name="theme-color" content="#ffffff">'
+    html = html.replace(head, '<link rel="icon" href="icon-192.png"><link rel="apple-touch-icon" href="icon-apple.png"><meta name="apple-mobile-web-app-title" content="Any TV"><link rel="manifest" href="app.webmanifest"><meta name="theme-color" content="#ffffff">'
                               '<meta name="description" content="กราฟราคาแบบ real-time ทอง หุ้น คริปโต เปิดลิงก์ใช้ได้เลย รันในเครื่องคุณ">')
-    html = html.replace(custom, "").replace(first, '<script src="about.js"></script><script src="sources.js"></script><script src="backend.js"></script>' + first)
+    assert html.count("</body>") == 1
+    html = html.replace("</body>", '<script src="install.js"></script></body>').replace(custom, "").replace(first, '<script src="about.js"></script><script src="sources.js"></script><script src="backend.js"></script>' + first)
     (OUT / "index.html").write_text(html, "utf-8")
-    (OUT / "app.webmanifest").write_text(json.dumps({"name": "Any TradingView", "short_name": "Any TV", "start_url": "./", "scope": "./", "display": "standalone", "background_color": "#ffffff", "theme_color": "#ffffff",
-                                                     "icons": [{"src": f"icon-{n}.png", "sizes": f"{n}x{n}", "type": "image/png"} for n in (192, 512)]}), "utf-8")
-    for n in (192, 512):
-        shutil.copy(ROOT / "docs" / "img" / f"icon-{n}.png", OUT)
+    (OUT / "app.webmanifest").write_text(json.dumps({"name": "Any TradingView", "short_name": "Any TV", "lang": "th", "description": "กราฟราคาแบบ real-time ทอง หุ้น คริปโต", "categories": ["finance"], "start_url": "./", "scope": "./", "display": "standalone", "background_color": "#ffffff", "theme_color": "#ffffff",
+                                                     "icons": [{"src": f"icon-{n}.png", "sizes": f"{n}x{n}", "type": "image/png"} for n in (192, 512)]
+                                                     + [{"src": f"icon-full-{n}.png", "sizes": f"{n}x{n}", "type": "image/png", "purpose": "maskable"} for n in (192, 512)],
+                                                     "screenshots": [{"src": "mobile.png", "sizes": "420x855", "type": "image/png", "form_factor": "narrow", "label": "กราฟบนมือถือ"}]}, ensure_ascii=False), "utf-8")
+    for f in ("icon-192", "icon-512", "icon-full-192", "icon-full-512", "icon-apple", "mobile"):
+        shutil.copy(ROOT / "docs" / "img" / f"{f}.png", OUT)
     files = sorted(p.relative_to(OUT).as_posix() for p in OUT.rglob("*") if p.is_file())
     mark = hashlib.sha256(b"".join((OUT / f).read_bytes() for f in files)).hexdigest()[:12]
     sw = (ROOT / "web" / "sw.js").read_text("utf-8")

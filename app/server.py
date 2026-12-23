@@ -185,7 +185,8 @@ class Hub:
     def list(self):
         """ไม่ส่งค่าที่กรอกไว้กลับไปหน้าเว็บ บอกแค่ว่ามีแล้วหรือยัง"""
         out = [{"name": "mt5", "label": "MT5 / Exness", "desc": "", "custom": False}] if sys.platform == "win32" else []
-        kinds = dict(sorted(self.builtin.items(), key=lambda x: x[0] != "futures"))  # ตัวที่ใช้ง่ายสุดขึ้นก่อน
+        first = ("futures", "binance", "yahoo_thai")  # ตัวที่ใช้ง่ายสุดขึ้นก่อน
+        kinds = dict(sorted(self.builtin.items(), key=lambda x: first.index(x[0]) if x[0] in first else 9))
         for own, kinds in ((False, kinds), (True, self.custom)):
             for n, c in kinds.items():
                 have = self.vault.get(n) if c.fields else {}
@@ -375,7 +376,7 @@ def create_app(provider, interval=0.4, paper=None, marks=None, data=None, custom
                 except ProviderError:
                     pass  # symbol เดียวเสียไม่ให้ทั้งรายการพัง
             return {"symbol": symbol, "tf": tf, "bars": bars, "quotes": quotes,
-                    "offset": provider.offset, "error": error}
+                    "offset": provider.offset, "late": getattr(provider, "late", ""), "error": error}
 
         async def reader():
             while True:
