@@ -7,6 +7,14 @@ require('./lib')('fixes', async ({ p, ev, box, log }) => {
   const id = await ev('drawings().at(-1)?.id'); ok('จำช่องของเส้น', await ev('drawings().at(-1)?.pane') === pane);
   await p.reload(); await p.waitForFunction('ready'); await wait(300);
   ok('โหลดใหม่เส้นอยู่ช่องเดิม', await ev(`chart.getOverlayById('${id}')?.paneId`) === pane, await ev(`chart.getOverlayById('${id}')?.paneId`));
+  // จุดกลางแท่งล่าสุดของ TF ใหญ่ ต้องอยู่แท่งล่าสุด (เคยเลื่อนซ้ายหนึ่งแท่ง) และแค่คลิกเวลาต้องไม่เปลี่ยน
+  const tf0 = await ev('state.tf'), go = async t => { await ev(`setTf('${t}')`); await p.waitForFunction(t => ready && state.tf === t && chart.getDataList().length > 50, t); await wait(500); };
+  await go('D1'); await ev(`(()=>{const L=chart.getDataList(),b=L.at(-1);edit(()=>{drawings().push({id:'lastbar',name:'segment',points:[{timestamp:L.at(-12).timestamp,value:b.close},{timestamp:b.timestamp+36e5,value:b.close}]})});syncDrawings()})()`); await wait(300);
+  const at = () => ev(`(()=>{const L=chart.getDataList(),o=chart.getOverlayById('lastbar'),q=o.points[1],x=k=>chart.convertToPixel(k,{paneId:'candle_pane'}).x;return x({timestamp:q.timestamp,dataIndex:q.dataIndex,value:q.value})-x({dataIndex:L.length-1,value:q.value})})()`), time = () => ev("(()=>{const q=drawings().find(d=>d.id==='lastbar').points[1].timestamp;return q-chart.getDataList().at(-1).timestamp})()");
+  ok('จุดกลางแท่งล่าสุดอยู่แท่งล่าสุด', await at() === 0, await at());
+  const mid = await ev(`(()=>{const q=chart.getOverlayById('lastbar').points,c=q.map(k=>chart.convertToPixel({timestamp:k.timestamp,value:k.value},{paneId:'candle_pane'}));return {x:(c[0].x+c[1].x)/2,y:c[0].y}})()`);
+  await p.mouse.click(box.x + mid.x, box.y + mid.y); await wait(300); ok('คลิกโดนเส้น เวลาเดิม', await ev('selected') === 'lastbar' && await time() === 36e5, await ev('selected') + ' ' + await time());
+  await ev("deleteDrawing('lastbar')"); await go(tf0);
   // สองแท็บ
   const [b] = await Promise.all([p.waitForEvent('popup'), ev('void window.open(location.href)')]); await b.waitForLoadState(); await b.waitForFunction("typeof ready !== 'undefined' && ready");
   const line = (q, n, v) => q.evaluate(([n, v]) => edit(() => { drawings().push({ id: n, name: 'horizontalStraightLine', points: [{ value: v }] }); }), [n, v]);

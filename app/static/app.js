@@ -352,7 +352,7 @@ const findVp = id => { const d = drawings().find(x => x.id === id); return d?.na
 function vpRange(o) {
   const tf = o.extendData?.tf ?? state.tf, saved = drawings().find(d => d.id === o.id)?.points;
   // จุดที่ไม่ได้ถูกลากใช้เวลาที่บันทึกไว้ เพราะบน TF ใหญ่กว่า จุดในแท่งล่าสุดหรืออนาคตถูกปัดเข้าแท่ง
-  const t = o.points.map((p, i) => { const x = exportPoint(p).timestamp; return saved?.[i] && exportPoint(importPoint(saved[i])).timestamp === x ? saved[i].timestamp : x; }), t0 = Math.min(...t), t1 = barEnd(Math.max(...t), tf);
+  const t = o.points.map((p, i) => { const x = exportPoint(p).timestamp; return saved?.[i] && (exportPoint(importPoint(saved[i])).timestamp === x || sameBar(saved[i], x)) ? saved[i].timestamp : x; }), t0 = Math.min(...t), t1 = barEnd(Math.max(...t), tf);
   return { tf, t0, t1, key: [state.symbol, tf, t0, t1].join('|') };
 }
 VPROF.get = o => {
@@ -496,8 +496,10 @@ function exportPoint(p) {
   const timestamp = p.timestamp ?? (n >= 0 && p.dataIndex > n ? list[n].timestamp + (p.dataIndex - n) * TF[state.tf][1] : list[Math.max(p.dataIndex ?? 0, 0)]?.timestamp);
   return { timestamp, value: p.value };
 }
+const sameBar = (p, t) => p.timestamp >= t && p.timestamp < barEnd(t);
 function importPoint(p) {
   const list = chart.getDataList(), n = list.length - 1, last = list[n].timestamp;
+  if (p.timestamp > last && p.timestamp < barEnd(last)) return { ...p, timestamp: last }; // กลางแท่งล่าสุด: ไลบรารีจะปัดไปแท่งก่อนหน้า
   return p.timestamp >= barEnd(last) ? { dataIndex: n + Math.round((p.timestamp - last) / TF[state.tf][1]), value: p.value } : { ...p };
 }
 function overlayConfig(name, extendData, style) {
@@ -511,7 +513,7 @@ function overlayConfig(name, extendData, style) {
     onPressedMoveEnd: e => {
       const { overlay } = e, d = drawings().find(x => x.id === overlay.id); if (overlay.name === 'anchoredText') { DRAW.dragText('end', e); return false; }
       if (d) edit(() => {
-        const was = d.name === 'volumeProfile' && vpRange(d), old = JSON.stringify(d.points); d.points = overlay.points.map(exportPoint);
+        const was = d.name === 'volumeProfile' && vpRange(d), old = JSON.stringify(d.points); d.points = overlay.points.map((p, i) => { const q = exportPoint(p), o = d.points[i]; return o && sameBar(o, q.timestamp) ? { ...q, timestamp: o.timestamp } : q; }); // ยังอยู่แท่งเดิม = เวลาเดิม
         if (!was || was.tf === state.tf || JSON.stringify(d.points) === old) return; // แค่คลิกไม่นับ; ย้ายขอบบน TF อื่น: จากนี้นับช่วงตาม TF นี้ โดยปลายที่ไม่ได้ขยับอยู่เวลาเดิม
         const last = d.points.reduce((a, b) => b.timestamp > a.timestamp ? b : a); if (barEnd(last.timestamp, was.tf) === was.t1) last.timestamp = chart.getDataList()[idxAt(was.t1 - 1)].timestamp;
         d.extendData = { ...d.extendData, tf: state.tf }; chart.overrideOverlay({ id: d.id, points: d.points.map(importPoint), extendData: d.extendData });
