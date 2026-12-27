@@ -185,6 +185,41 @@ addEventListener('error', e => { if (!/\/custom\/(indicators|plugins)\//.test(e.
     strip(o, 'obG', 'obN', y(102) - h, h, n => col(n % 2 ? 'obA' : 'obB'));
     return false; // ให้ library วาดเส้นทับต่อ
   };
+  /* ---------- Granville + 1-2-3 ---------- */
+  const GV_LINES = [['m15', 'M15', '#29b6f6', 900], ['m30', 'M30', '#4caf50', 1800], ['m60', 'H1', '#2962ff', 3600], ['m240', 'H4', '#ffb300', 14400]];
+  const GV_FILL = { short: { title: 'จุดฝั่ง Short', color: '#ef5350' }, long: { title: 'จุดฝั่ง Long', color: '#26a69a' } };
+  const GV_WAIT = ['', 'แตะ M15 แล้ว รอทำยอดใหม่', 'หลุด M15 พร้อม divergence รอถึง M30', 'ถึง M30 แล้ว รอกลับมาแตะ M15', 'แตะ M15 แล้ว รอแท่งยืนยัน'];
+  const barSec = d => { let m = Infinity; for (let i = Math.max(1, d.length - 50); i < d.length; i++) m = Math.min(m, d[i].timestamp - d[i - 1].timestamp); return m / 1000; };
+  const gvCalc = (d, { calcParams: [n] }) => {
+    const sec = barSec(d), t = d.map(b => b.timestamp / 1000), c = closes(d), ok = (n = Math.round(n)) >= 2 && d.length > 1;
+    if (sec !== 300) { // TF อื่นมีแต่เส้น และเฉพาะเส้นที่ใหญ่กว่าแท่งบนกราฟ
+      const L = GV_LINES.filter(l => ok && l[3] >= sec).map(([k, , , s]) => [k, GRANVILLE.mtf(t, c, s, n)]);
+      return d.map((_, i) => Object.fromEntries(L.map(([k, a]) => [k, a[i] === a[i] ? a[i] : undefined])));
+    }
+    if (!ok) return d.map(() => ({}));
+    const D = GRANVILLE.prepare({ t, o: d.map(b => b.open), h: d.map(b => b.high), l: d.map(b => b.low), c }, n), T = GRANVILLE.trades(D, { sl: 'b', all: true });
+    const rows = d.map((_, i) => Object.fromEntries(GV_LINES.map(([k]) => [k, D[k][i] === D[k][i] ? D[k][i] : undefined])));
+    rows[0].gv = T; return rows;
+  };
+  // เส้นประไล่ตามทางที่ราคาเดิน + เลข ①–④ + ป้ายเข้า เส้น SL และจุดจบ
+  const gvDraw = ({ ctx, indicator: { result: rows, extendData: c }, visibleRange: r, xAxis, yAxis }) => {
+    const T = rows[0]?.gv; if (!T?.length || c?.plain) return false;
+    const X = i => xAxis.convertToPixel(i), Y = p => yAxis.convertToPixel(p), ink = isLight() ? '#111' : '#fff', wide = X(1) - X(0) > 2.2;
+    ctx.save(); ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    for (const x of T) {
+      if (x.k < r.from || x.a1.i > r.to) continue;
+      const s = x.side, col = c?.[s < 0 ? 'short' : 'long'] ?? GV_FILL[s < 0 ? 'short' : 'long'].color, path = [x.a1, x.one, x.p1, x.p2, x.p3, { i: x.at, p: x.entry }, { i: x.k, p: x.exit }];
+      const line = (pts, color, dash, w = 1.5) => { ctx.strokeStyle = color; ctx.lineWidth = w; ctx.setLineDash(dash); ctx.beginPath(); pts.forEach((q, j) => ctx[j ? 'lineTo' : 'moveTo'](X(q.i), Y(q.p))); ctx.stroke(); };
+      line(path, col, [4, 3]); line([x.a1, x.p1], ink + '99', [], 1); // a1 → P1 = คู่ที่เกิด divergence
+      line([{ i: x.at, p: x.sl }, { i: Math.max(x.k, x.at + 6), p: x.sl }], '#ef5350', [], 1.5);
+      const dot = (q, t, below) => { const y = Y(q.p) + (below ? 13 : -13); ctx.setLineDash([]); ctx.fillStyle = col; ctx.beginPath(); ctx.arc(X(q.i), y, 8, 0, 7); ctx.fill(); ctx.fillStyle = '#fff'; ctx.font = 'bold 11px sans-serif'; ctx.fillText(t, X(q.i), y + .5); };
+      if (wide) { dot(x.one, '1', s < 0); dot(x.p2, '2', s < 0); dot(x.three, '3', s > 0); if (x.why === 'TP') dot({ i: x.k, p: x.exit }, '4', s < 0); }
+      const tag = (i, p, t, bg, below) => { ctx.font = 'bold 11px sans-serif'; const w = ctx.measureText(t).width + 10, y = Y(p) + (below ? 32 : -32); ctx.fillStyle = bg; ctx.beginPath(); ctx.roundRect(X(i) - w / 2, y - 9, w, 18, 4); ctx.fill(); ctx.fillStyle = '#fff'; ctx.fillText(t, X(i), y + .5); };
+      tag(x.at, s < 0 ? x.p3.p : x.p3.p, s < 0 ? '▼ Short' : '▲ Long', col, s > 0);
+      if (wide && x.why !== 'OPEN') tag(x.k, x.exit, { TP: 'ถึง H1', SL: 'โดน SL', TIME: 'หมดเวลา' }[x.why], x.why === 'TP' ? '#26a69a' : x.why === 'SL' ? '#ef5350' : C.grey, x.why === 'SL' ? s > 0 : s < 0);
+    }
+    ctx.restore(); return false;
+  };
   const DEFS = [
     multi('EMA', ema),
     multi('SMA', sma),
@@ -231,6 +266,12 @@ addEventListener('error', e => { if (!/\/custom\/(indicators|plugins)\//.test(e.
         return { calcParamsText: `(${p.slice(0, 3)} · RSI ${p[5]})` + (c?.rooms ? `  STO ในห้อง OS ${r?.osN || '-'} · OB ${r?.obN || '-'}` : '') };
       },
       draw: manDraw },
+    { name: 'GRANVILLE', shortName: 'Granville 1-2-3', series: 'price', calcParams: [20], fills: GV_FILL,
+      figures: GV_LINES.map(([k, t, col]) => line(k, t, col)), calc: gvCalc, draw: gvDraw,
+      createTooltipDataSource: ({ kLineDataList: d, indicator: { calcParams: p, result } }) => {
+        const live = result[0]?.gv?.now?.filter(x => x.st).map(x => `${x.side < 0 ? 'Short' : 'Long'}: ${x.side < 0 ? GV_WAIT[x.st] : GV_WAIT[x.st].replace('ยอดใหม่', 'ก้นใหม่').replace('หลุด', 'ทะลุ')}`);
+        return { calcParamsText: `(${p}) ` + (d.length < 2 || barSec(d) === 300 ? live?.join(' · ') ?? '' : 'เลข ①–④ ขึ้นบนกราฟ 5m') };
+      } },
     { name: 'ATR', shortName: 'ATR', series: 'price', calcParams: [14],
       figures: [line('atr', 'ATR', C.red)],
       calc: (d, { calcParams: [n] }) => atr(d, n).map(x => ({ atr: x })) },
@@ -244,6 +285,7 @@ addEventListener('error', e => { if (!/\/custom\/(indicators|plugins)\//.test(e.
     item('BB', 'BB', 'Bollinger Bands', true, ['Length', 'StdDev'], true),
     item('VWAP', 'VWAP', 'VWAP รายวัน', true, []),
     item('SUPERTREND', 'Supertrend', 'Supertrend', true, ['ATR Length', 'Factor'], true),
+    { ...item('GRANVILLE', 'Granville 1-2-3', 'MA ของ M15 M30 H1 H4 พร้อมจุด ①–④ บนกราฟ 5m (ทดสอบย้อนหลังกับทองแล้ว ยังไม่พบว่าทำกำไร ใช้ดูประกอบ)', true, ['คาบ MA (ทุก TF)']), options: [['plain', 'แสดงแค่เส้น ไม่ขึ้นจุดและป้าย']] },
     item('SAR', 'SAR', 'Parabolic SAR', true, []),
     item('VOL', 'Volume', 'Volume พร้อมเส้นเฉลี่ย', false, 'list'),
     item('RSI_W', 'RSI', 'Relative Strength Index', false, ['Length']),

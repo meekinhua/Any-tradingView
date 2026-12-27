@@ -1,0 +1,9 @@
+const { draw } = require('../granville-check.js'); // ราคาที่วาดตามแผนผัง: ต้องเห็น 1 ไม้ฝั่ง Short บน 5m และมีแต่เส้นใน TF อื่น
+require('./lib')('granville',async({p,ev,log,S})=>{const B=draw(1),end=Math.floor(Date.now()/3e5)*3e5,n=B.t.length,bars=B.t.map((_,i)=>({timestamp:end-(n-1-i)*3e5,open:B.o[i],high:B.h[i],low:B.l[i],close:B.c[i],volume:9}));
+await p.route('**/api/bars*',r=>{const u=new URL(r.request().url());return u.searchParams.get('tf')==='M5'?r.fulfill({json:u.searchParams.get('before')?[]:bars}):r.continue()});
+const res=()=>ev(`(()=>{const r=chart.getIndicatorByPaneId('candle_pane','GRANVILLE').result;return JSON.stringify({n:r.length,t:r[0].gv?.map(x=>[x.side,x.why]),last:Object.keys(r.at(-1)).filter(k=>Number.isFinite(r.at(-1)[k]))})})()`);
+await ev("state.inds.slice().forEach(removeInd);setTf('M5')");await p.waitForTimeout(300);await p.waitForFunction('ready');await ev("addInd('GRANVILLE');document.querySelectorAll('dialog[open]').forEach(d=>d.close())");await p.waitForTimeout(400);
+log('5m',await res(),'bars match',await ev('chart.getDataList().length')===n);await p.screenshot({path:S+'granville.png'});
+await ev("editInd(state.inds[0])");log('fields',await p.locator('#setBody label').allTextContents());await p.fill('#setBody input','1');await p.click('#setDlg .primary');await p.waitForTimeout(200);log('MA 1',await res());
+await ev("editInd(state.inds[0])");await p.fill('#setBody input','20');await p.check('#setBody input[type=checkbox]');await p.click('#setDlg .primary');await p.waitForTimeout(200);log('plain',await ev('JSON.stringify(state.inds[0].opts)'));await p.screenshot({path:S+'granville-plain.png'});
+for(const tf of ['M1','M15','H1','H4','D1']){await ev(`setTf('${tf}')`);await p.waitForTimeout(200);await p.waitForFunction('ready');await p.waitForTimeout(150);log(tf,await res());}});
